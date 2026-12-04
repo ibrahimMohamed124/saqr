@@ -202,7 +202,7 @@ The normative backend contract is [26 — Backend execution contract](../26-back
 | I.01 PostgreSQL foundation, sessions and Alembic | Ibrahim | P0 | Pending | — | [Task plan](tasks/I.01-postgresql-foundation.md) |
 | I.02 PostgreSQL models, JSONB, enums and constraints | Ibrahim | P0 | Pending | I.01 | [Task plan](tasks/I.02-postgresql-data-model.md) |
 | I.03 Upload validation, private storage and page metadata | Ibrahim | P0 | Pending | I.01–I.02 | [Task plan](tasks/I.03-upload-and-page-contract.md) |
-| I.04 Supplier normalization, R1–R4, arithmetic and risk | Ibrahim | P0 | Pending | I.02 | [Task plan](tasks/I.04-deterministic-vat-rules.md) |
+| I.04 Supplier normalization, R1–R4, arithmetic and risk | Ibrahim | P0 | Validating | I.02 | [Task plan](tasks/I.04-deterministic-vat-rules.md) |
 | I.05 Processing attempts, recovery and idempotent demo batch | Ibrahim | P0 | Pending | I.01–I.04 | [Task plan](tasks/I.05-processing-recovery-and-demo.md) |
 | I.06 API/error/report contracts and integration | Ibrahim | P0 | Pending | I.02–I.05 + frontend DTO review | [Task plan](tasks/I.06-api-report-contract-and-integration.md) |
 
