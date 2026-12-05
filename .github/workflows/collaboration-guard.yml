@@ -26,10 +26,11 @@ jobs:
       - name: Canonical upstream preflight
         env:
           CURRENT_PR: ${{ github.repository == 'ibrahimMohamed124/saqr' && github.event.pull_request.number || '' }}
+          TARGET_BASE: ${{ github.event.pull_request.base.ref || 'main' }}
           GITHUB_TOKEN: ${{ github.repository == 'ibrahimMohamed124/saqr' && github.token || '' }}
         run: |
           if [ -n "$CURRENT_PR" ]; then
-            python scripts/check_collaboration.py --pr-number "$CURRENT_PR"
+            python scripts/check_collaboration.py --base-branch "$TARGET_BASE" --pr-number "$CURRENT_PR"
           else
-            python scripts/check_collaboration.py
+            python scripts/check_collaboration.py --base-branch "$TARGET_BASE"
           fi

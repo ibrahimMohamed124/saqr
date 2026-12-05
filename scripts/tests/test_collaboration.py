@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 spec = importlib.util.spec_from_file_location("guard", Path(__file__).resolve().parents[1] / "check_collaboration.py")
 guard = importlib.util.module_from_spec(spec)
@@ -36,6 +36,31 @@ class GitTests(unittest.TestCase):
         head = self.commit("feature")
         self.assertEqual(guard.baseline_status(self.base, head), (True, True))
         self.assertEqual(guard.changed_files(self.base, head), {"ours.txt"})
+
+    def test_canonical_tip_uses_requested_target_branch(self):
+        tip = "a" * 40
+        with patch.object(guard, "git") as mocked_git:
+            mocked_git.side_effect = [
+                subprocess.CompletedProcess([], 0, "", ""),
+                subprocess.CompletedProcess([], 0, "", ""),
+                subprocess.CompletedProcess([], 0, f"{tip}\n", ""),
+            ]
+            self.assertEqual(guard.canonical_tip("feat/i04-vat-rules-clean"), tip)
+
+        self.assertEqual(
+            mocked_git.call_args_list,
+            [
+                call("check-ref-format", "--branch", "feat/i04-vat-rules-clean", check=False),
+                call(
+                    "fetch",
+                    "--no-tags",
+                    "--no-recurse-submodules",
+                    "https://github.com/ibrahimMohamed124/saqr.git",
+                    "refs/heads/feat/i04-vat-rules-clean",
+                ),
+                call("rev-parse", "--verify", "FETCH_HEAD^{commit}"),
+            ],
+        )
 
     def test_stale_and_conflicting(self):
         self.git("switch", "-c", "feature")
