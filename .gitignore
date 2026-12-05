@@ -36,6 +36,8 @@ api/data/*
 !api/data/uploads/
 api/data/uploads/*
 !api/data/uploads/.gitkeep
+!api/data/demo/
+!api/data/demo/**
 
 # OS / editor
 .DS_Store

@@ -1,4 +1,4 @@
-"""Read-only worktree collaboration preflight; fetches canonical main."""
+"""Read-only worktree collaboration preflight; fetches the canonical target branch."""
 import argparse
 import fnmatch
 import json
@@ -19,9 +19,11 @@ def git(*args, check=True):
     return result
 
 
-def canonical_tip():
+def canonical_tip(branch="main"):
+    if git("check-ref-format", "--branch", branch, check=False).returncode:
+        raise ValueError(f"Invalid canonical base branch: {branch!r}")
     git("fetch", "--no-tags", "--no-recurse-submodules",
-        f"https://github.com/{CANONICAL}.git", "refs/heads/main")
+        f"https://github.com/{CANONICAL}.git", f"refs/heads/{branch}")
     return git("rev-parse", "--verify", "FETCH_HEAD^{commit}").stdout.strip()
 
 
@@ -89,18 +91,27 @@ def overlaps(files, current_pr):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", help="Offline local commit/ref override (not fresh upstream proof)")
+    parser.add_argument(
+        "--base-branch",
+        help="Canonical target branch to validate (defaults to main outside PR workflows)",
+    )
     parser.add_argument("--planned", nargs="*", default=[], help="Expected repo-relative file paths")
     parser.add_argument("--pr-number", type=int, help="Current canonical upstream PR number")
     parser.add_argument("--skip-overlap", action="store_true", help="Offline only; overlap unverified")
     args = parser.parse_args()
+    if args.base and args.base_branch:
+        parser.error("--base and --base-branch cannot be used together")
     try:
         os.chdir(ROOT)
         head = git("rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
-        base = (git("rev-parse", "--verify", args.base + "^{commit}").stdout.strip()
-                if args.base else canonical_tip())
-        print(f"Baseline {base} | head {head}")
         if args.base:
+            base = git("rev-parse", "--verify", args.base + "^{commit}").stdout.strip()
             print("NOTE: local base override; canonical freshness NOT verified.")
+        else:
+            target_branch = args.base_branch or "main"
+            base = canonical_tip(target_branch)
+            print(f"Canonical target branch: {target_branch}")
+        print(f"Baseline {base} | head {head}")
         current, clean = baseline_status(base, head)
         print("PASS: base is an ancestor" if current else "FAIL: stale/diverged branch; synchronize first")
         print("PASS: merge simulation" if clean else "FAIL: merge simulation has conflicts")

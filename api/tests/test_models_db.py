@@ -6,8 +6,10 @@ locally run `docker compose up -d db` from the repository root first.
 
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
+from threading import Event
 
 import pytest
 from sqlalchemy import create_engine, func, select, text
@@ -785,3 +787,849 @@ def test_total_upload_body_limit_returns_stable_error_envelope() -> None:
     assert payload["code"] == "UPLOAD_TOO_LARGE"
     assert payload["request_id"]
     assert response.headers["x-request-id"] == payload["request_id"]
+
+
+def test_stale_attempt_recovery_marks_only_current_attempt_retryable(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models.enums import BatchStatus, InvoiceStatus, ProcessingAttemptStatus
+    from app.services import processing
+
+    invoice = make_invoice(session, status=InvoiceStatus.EXTRACTING)
+    stale_at = datetime.now(UTC) - timedelta(minutes=5)
+    attempt = ProcessingAttempt(
+        invoice_id=invoice.id,
+        attempt_number=1,
+        status=ProcessingAttemptStatus.RUNNING,
+        started_at=stale_at,
+        heartbeat_at=stale_at,
+    )
+    session.add(attempt)
+    session.flush()
+    invoice.current_attempt_id = attempt.id
+    invoice.batch.status = BatchStatus.PROCESSING
+    session.commit()
+
+    maker = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+    monkeypatch.setattr(processing, "get_sessionmaker", lambda: maker)
+    monkeypatch.setattr(
+        processing,
+        "get_settings",
+        lambda: SimpleNamespace(processing_stale_after_seconds=60),
+    )
+
+    recovered = processing.recover_stale_attempts(
+        invoice_id=invoice.id, now=datetime.now(UTC)
+    )
+
+    session.expire_all()
+    assert recovered == 1
+    recovered_invoice = session.get(Invoice, invoice.id)
+    assert recovered_invoice is not None
+    assert recovered_invoice.status is InvoiceStatus.FAILED
+    stored_attempt = session.get(ProcessingAttempt, attempt.id)
+    assert stored_attempt is not None
+    assert stored_attempt.status is ProcessingAttemptStatus.FAILED
+    assert stored_attempt.error_code == "PROCESSING_STALE"
+    assert stored_attempt.finished_at is not None
+    assert processing.is_retryable_error(stored_attempt.error_code)
+    recovered_batch = session.get(Batch, invoice.batch_id)
+    assert recovered_batch is not None
+    assert recovered_batch.status is BatchStatus.FAILED
+
+
+def test_retry_queue_preserves_invoice_and_links_a_new_attempt(
+    session: Session,
+) -> None:
+    from app.models.enums import InvoiceStatus, ProcessingAttemptStatus
+    from app.services.processing import queue_invoice_attempt
+
+    invoice = make_invoice(session, status=InvoiceStatus.FAILED)
+    previous = ProcessingAttempt(
+        invoice_id=invoice.id,
+        attempt_number=1,
+        status=ProcessingAttemptStatus.SUPERSEDED,
+        error_code="PROCESSING_STALE",
+    )
+    session.add(previous)
+    session.flush()
+    invoice.current_attempt_id = previous.id
+
+    retry = queue_invoice_attempt(session, invoice, retry_of=previous)
+    session.flush()
+
+    assert retry.attempt_number == 2
+    assert retry.retry_of_id == previous.id
+    assert retry.status is ProcessingAttemptStatus.QUEUED
+    assert invoice.current_attempt_id == retry.id
+    assert invoice.status is InvoiceStatus.UPLOADED
+    assert session.scalars(select(Invoice)).all() == [invoice]
+
+
+def test_superseded_attempt_cannot_commit_late_provider_result(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typing import cast
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models.enums import InvoiceStatus, ProcessingAttemptStatus
+    from app.rules.duplicate import InvoiceIdentity
+    from app.rules.ruleset import Ruleset
+    from app.rules.types import InvoiceFacts
+    from app.services import processing
+    from app.services.extraction import ExtractionResult
+    from app.services.extraction_reliability import ReliabilityAssessment, RetryOutcome
+
+    invoice = make_invoice(session, status=InvoiceStatus.EXTRACTING)
+    old = ProcessingAttempt(
+        invoice_id=invoice.id,
+        attempt_number=1,
+        status=ProcessingAttemptStatus.SUPERSEDED,
+    )
+    session.add(old)
+    session.flush()
+    current = processing.queue_invoice_attempt(session, invoice)
+    session.commit()
+
+    maker = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+    monkeypatch.setattr(processing, "get_sessionmaker", lambda: maker)
+
+    accepted = processing._persist_success(
+        invoice_id=invoice.id,
+        attempt_id=old.id,
+        batch_id=invoice.batch_id,
+        extraction=cast(ExtractionResult, None),
+        assessment=cast(ReliabilityAssessment, None),
+        retry_outcome=cast(RetryOutcome, "not_needed_or_unsupported"),
+        ruleset=cast(Ruleset, None),
+        facts=cast(InvoiceFacts, None),
+        subject=cast(InvoiceIdentity, None),
+        client_id=invoice.batch.client_id,
+        extraction_complete=True,
+    )
+
+    session.expire_all()
+    assert accepted is False
+    stored_invoice = session.get(Invoice, invoice.id)
+    assert stored_invoice is not None
+    assert stored_invoice.current_attempt_id == current.id
+    assert stored_invoice.extracted_data_json is None
+
+
+
+def test_retry_endpoint_reuses_invoice_and_links_next_attempt(
+    session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core.config import get_settings
+    from app.db.session import get_session
+    from app.main import app
+    from app.models.enums import BatchStatus, InvoiceStatus, ProcessingAttemptStatus
+    from app.services import processing
+
+    invoice = make_invoice(session, status=InvoiceStatus.FAILED)
+    previous = ProcessingAttempt(
+        invoice_id=invoice.id,
+        attempt_number=1,
+        status=ProcessingAttemptStatus.FAILED,
+        error_code="PROVIDER_TIMEOUT",
+    )
+    session.add(previous)
+    session.flush()
+    invoice.current_attempt_id = previous.id
+    invoice.batch.status = BatchStatus.FAILED
+    session.commit()
+    invoice_id = invoice.id
+    batch_id = invoice.batch_id
+
+    engine = session.get_bind()
+    maker = sessionmaker(bind=engine, expire_on_commit=False)
+    settings = get_settings()
+    monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
+    monkeypatch.setattr(processing, "get_settings", lambda: settings)
+    monkeypatch.setattr(processing, "get_sessionmaker", lambda: maker)
+
+    def override_session() -> Iterator[Session]:
+        with Session(engine) as request_session:
+            yield request_session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        with TestClient(app) as http:
+            response = http.post(f"/api/v1/invoices/{invoice_id}/retry")
+        assert response.status_code == 202
+        payload = response.json()
+        assert payload["id"] == str(invoice_id)
+        assert payload["attempt_number"] == 2
+
+        session.expire_all()
+        stored_invoice = session.get(Invoice, invoice_id)
+        assert stored_invoice is not None
+        assert stored_invoice.batch_id == batch_id
+        assert str(stored_invoice.current_attempt_id) == payload["attempt_id"]
+        assert stored_invoice.status is InvoiceStatus.FAILED
+        attempts = list(
+            session.scalars(
+                select(ProcessingAttempt)
+                .where(ProcessingAttempt.invoice_id == invoice_id)
+                .order_by(ProcessingAttempt.attempt_number)
+            )
+        )
+        assert [item.status for item in attempts] == [
+            ProcessingAttemptStatus.SUPERSEDED,
+            ProcessingAttemptStatus.FAILED,
+        ]
+        assert attempts[1].retry_of_id == attempts[0].id
+        assert attempts[1].error_code == "SOURCE_FILE_UNAVAILABLE"
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+
+
+def test_demo_seed_runs_pipeline_once_and_replays_stable_invoice_ids(
+    session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from app.api.v1 import batches as batches_api
+    from app.core.config import get_settings
+    from app.db.session import get_session
+    from app.main import app
+    from app.models.enums import BatchStatus, ProcessingAttemptStatus
+    from app.services import processing
+
+    client_row = Client(display_name="Demo Client LLC")
+    batch = Batch(client=client_row)
+    session.add(batch)
+    session.commit()
+    batch_id = batch.id
+    engine = session.get_bind()
+    maker = sessionmaker(bind=engine, expire_on_commit=False)
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
+    monkeypatch.setattr(
+        settings,
+        "ruleset_path",
+        str(Path(__file__).parents[1] / "app" / "rules" / "config.yaml"),
+    )
+    monkeypatch.setattr(processing, "get_settings", lambda: settings)
+    monkeypatch.setattr(processing, "get_sessionmaker", lambda: maker)
+    monkeypatch.setattr(batches_api, "get_settings", lambda: settings)
+
+    def override_session() -> Iterator[Session]:
+        with Session(engine) as request_session:
+            yield request_session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        with TestClient(app) as http:
+            first = http.post(f"/api/v1/batches/{batch_id}/demo")
+            assert first.status_code == 202
+            first_payload = first.json()
+            assert first_payload["accepted"] == 8
+            assert first_payload["replayed"] is False
+            ids_before = {item["id"] for item in first_payload["invoices"]}
+
+            session.expire_all()
+            assert session.scalar(
+                select(func.count(Invoice.id)).where(Invoice.batch_id == batch_id)
+            ) == 8
+            assert session.scalar(
+                select(func.count(ProcessingAttempt.id)).join(
+                    Invoice, Invoice.id == ProcessingAttempt.invoice_id
+                ).where(Invoice.batch_id == batch_id)
+            ) == 8
+            attempts = list(session.scalars(
+                select(ProcessingAttempt).join(Invoice, Invoice.id == ProcessingAttempt.invoice_id)
+                .where(Invoice.batch_id == batch_id)
+            ))
+            assert all(item.status is ProcessingAttemptStatus.SUCCEEDED for item in attempts)
+            seeded_batch = session.get(Batch, batch_id)
+            assert seeded_batch is not None
+            assert seeded_batch.status is BatchStatus.COMPLETED_WITH_REVIEW
+            assert seeded_batch.vat_at_risk_fils == 145_500
+
+            replay = http.post(f"/api/v1/batches/{batch_id}/demo")
+            assert replay.status_code == 200
+            replay_payload = replay.json()
+            assert replay_payload["replayed"] is True
+            assert {item["id"] for item in replay_payload["invoices"]} == ids_before
+            session.expire_all()
+            assert session.scalar(
+                select(func.count(ProcessingAttempt.id)).join(
+                    Invoice, Invoice.id == ProcessingAttempt.invoice_id
+                ).where(Invoice.batch_id == batch_id)
+            ) == 8
+
+            nonempty_invoice = make_invoice(session)
+            nonempty_batch_id = nonempty_invoice.batch_id
+            session.commit()
+            conflict = http.post(f"/api/v1/batches/{nonempty_batch_id}/demo")
+            assert conflict.status_code == 409
+            assert conflict.json()["error"]["code"] == "DEMO_BATCH_NOT_EMPTY"
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+
+
+def test_stale_running_attempt_cannot_commit_even_before_recovery_sweep(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+    from typing import cast
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models.enums import BatchStatus, InvoiceStatus, ProcessingAttemptStatus
+    from app.rules.duplicate import InvoiceIdentity
+    from app.rules.ruleset import Ruleset
+    from app.rules.types import InvoiceFacts
+    from app.services import processing
+    from app.services.extraction import ExtractionResult
+    from app.services.extraction_reliability import ReliabilityAssessment, RetryOutcome
+
+    invoice = make_invoice(session, status=InvoiceStatus.CHECKING_RULES)
+    stale_at = datetime.now(UTC) - timedelta(minutes=5)
+    attempt = ProcessingAttempt(
+        invoice_id=invoice.id,
+        attempt_number=1,
+        status=ProcessingAttemptStatus.RUNNING,
+        started_at=stale_at,
+        heartbeat_at=stale_at,
+    )
+    session.add(attempt)
+    session.flush()
+    invoice.current_attempt_id = attempt.id
+    invoice.batch.status = BatchStatus.PROCESSING
+    session.commit()
+
+    maker = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+    monkeypatch.setattr(processing, "get_sessionmaker", lambda: maker)
+    monkeypatch.setattr(
+        processing,
+        "get_settings",
+        lambda: SimpleNamespace(processing_stale_after_seconds=60),
+    )
+
+    accepted = processing._persist_success(
+        invoice_id=invoice.id,
+        attempt_id=attempt.id,
+        batch_id=invoice.batch_id,
+        extraction=cast(ExtractionResult, None),
+        assessment=cast(ReliabilityAssessment, None),
+        retry_outcome=cast(RetryOutcome, "not_needed_or_unsupported"),
+        ruleset=cast(Ruleset, None),
+        facts=cast(InvoiceFacts, None),
+        subject=cast(InvoiceIdentity, None),
+        client_id=invoice.batch.client_id,
+        extraction_complete=True,
+    )
+
+    session.expire_all()
+    assert accepted is False
+    stored_invoice = session.get(Invoice, invoice.id)
+    assert stored_invoice is not None
+    assert stored_invoice.status is InvoiceStatus.FAILED
+    assert stored_invoice.extracted_data_json is None
+    stored_attempt = session.get(ProcessingAttempt, attempt.id)
+    assert stored_attempt is not None
+    assert stored_attempt.status is ProcessingAttemptStatus.FAILED
+    assert stored_attempt.error_code == "PROCESSING_STALE"
+    stored_batch = session.get(Batch, invoice.batch_id)
+    assert stored_batch is not None
+    assert stored_batch.status is BatchStatus.FAILED
+
+
+def test_check_record_reprocessing_supersedes_current_attempt_and_queues_next(
+    session: Session,
+) -> None:
+    from app.models.enums import BatchStatus, InvoiceStatus, ProcessingAttemptStatus
+    from app.services.processing import queue_invoice_reprocessing
+
+    invoice = make_invoice(session, status=InvoiceStatus.READY)
+    previous = ProcessingAttempt(
+        invoice_id=invoice.id,
+        attempt_number=1,
+        status=ProcessingAttemptStatus.SUCCEEDED,
+    )
+    session.add(previous)
+    session.flush()
+    invoice.current_attempt_id = previous.id
+    session.commit()
+
+    attempt = queue_invoice_reprocessing(session, invoice)
+    session.commit()
+    session.expire_all()
+
+    stored_invoice = session.get(Invoice, invoice.id)
+    assert stored_invoice is not None
+    assert stored_invoice.current_attempt_id == attempt.id
+    assert stored_invoice.status is InvoiceStatus.UPLOADED
+    stored_previous = session.get(ProcessingAttempt, previous.id)
+    assert stored_previous is not None
+    assert stored_previous.status is ProcessingAttemptStatus.SUPERSEDED
+    stored_attempt = session.get(ProcessingAttempt, attempt.id)
+    assert stored_attempt is not None
+    assert stored_attempt.status is ProcessingAttemptStatus.QUEUED
+    assert stored_attempt.retry_of_id == previous.id
+    assert stored_attempt.queued_at is not None
+    stored_batch = session.get(Batch, invoice.batch_id)
+    assert stored_batch is not None
+    assert stored_batch.status is BatchStatus.PROCESSING
+
+
+def test_stale_queued_attempt_discovery_selects_only_current_old_attempts(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models.enums import ProcessingAttemptStatus
+    from app.services import processing
+
+    now = datetime.now(UTC)
+    old_invoice = make_invoice(session)
+    old_attempt = ProcessingAttempt(
+        invoice_id=old_invoice.id,
+        attempt_number=1,
+        status=ProcessingAttemptStatus.QUEUED,
+        queued_at=now - timedelta(minutes=2),
+    )
+    session.add(old_attempt)
+    session.flush()
+    old_invoice.current_attempt_id = old_attempt.id
+
+    fresh_invoice = make_invoice(session)
+    fresh_attempt = ProcessingAttempt(
+        invoice_id=fresh_invoice.id,
+        attempt_number=1,
+        status=ProcessingAttemptStatus.QUEUED,
+        queued_at=now - timedelta(seconds=5),
+    )
+    session.add(fresh_attempt)
+    session.flush()
+    fresh_invoice.current_attempt_id = fresh_attempt.id
+
+    superseded_invoice = make_invoice(session)
+    superseded_attempt = ProcessingAttempt(
+        invoice_id=superseded_invoice.id,
+        attempt_number=1,
+        status=ProcessingAttemptStatus.SUPERSEDED,
+        queued_at=now - timedelta(minutes=2),
+    )
+    session.add(superseded_attempt)
+    session.flush()
+    superseded_invoice.current_attempt_id = superseded_attempt.id
+    session.commit()
+
+    maker = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+    monkeypatch.setattr(processing, "get_sessionmaker", lambda: maker)
+    monkeypatch.setattr(
+        processing,
+        "get_settings",
+        lambda: SimpleNamespace(processing_queue_grace_seconds=30),
+    )
+
+    found = processing.find_stale_queued_attempts(now=now)
+    assert found == [(old_invoice.id, old_attempt.id)]
+
+
+def test_client_processing_lock_serializes_r4_candidate_windows(session: Session) -> None:
+    from sqlalchemy.orm import sessionmaker
+
+    from app.services.processing import _lock_client_processing
+
+    invoice = make_invoice(session)
+    client_id = invoice.batch.client_id
+    session.commit()
+    maker = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
+
+    first_locked = Event()
+    release_first = Event()
+    second_started = Event()
+    second_locked = Event()
+
+    def first_worker() -> None:
+        with maker() as local, local.begin():
+            _lock_client_processing(local, client_id)
+            first_locked.set()
+            if not release_first.wait(timeout=5):
+                raise TimeoutError("test did not release the first client lock")
+
+    def second_worker() -> None:
+        if not first_locked.wait(timeout=5):
+            raise TimeoutError("first worker did not acquire the client lock")
+        second_started.set()
+        with maker() as local, local.begin():
+            _lock_client_processing(local, client_id)
+            second_locked.set()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(first_worker)
+        assert first_locked.wait(timeout=5)
+        second = executor.submit(second_worker)
+        assert second_started.wait(timeout=5)
+        assert not second_locked.wait(timeout=0.2)
+        release_first.set()
+        first.result(timeout=5)
+        second.result(timeout=5)
+
+    assert second_locked.is_set()
+
+
+def test_demo_processing_recovery_retry_check_record_and_rollup_integration(
+    session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Exercise the same durable processing paths as the local backend smoke run.
+
+    The API and worker use a disposable PostgreSQL schema. The queued attempt is inserted
+    without a BackgroundTask so the FastAPI lifespan dispatcher must recover it itself.
+    """
+    import time
+    from collections import defaultdict
+    from datetime import UTC, datetime, timedelta
+    from io import BytesIO
+
+    from fastapi.testclient import TestClient
+    from PIL import Image, ImageDraw
+    from sqlalchemy.orm import sessionmaker
+
+    from app.api.v1 import batches as batches_api
+    from app.core.config import get_settings
+    from app.db.session import get_session
+    from app.main import app
+    from app.models.enums import (
+        BatchStatus,
+        FindingStatus,
+        InvoiceStatus,
+        ProcessingAttemptStatus,
+    )
+    from app.services import processing
+    from app.services.risk import FindingState, RiskInvoice, compute_vat_at_risk
+
+    client_row = Client(display_name="Processing workflow integration client")
+    batch = Batch(client=client_row)
+    session.add(batch)
+    session.commit()
+    batch_id = batch.id
+    engine = session.get_bind()
+    maker = sessionmaker(bind=engine, expire_on_commit=False)
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
+    monkeypatch.setattr(
+        settings,
+        "ruleset_path",
+        str(Path(__file__).parents[1] / "app" / "rules" / "config.yaml"),
+    )
+    monkeypatch.setattr(processing, "get_settings", lambda: settings)
+    monkeypatch.setattr(processing, "get_sessionmaker", lambda: maker)
+    monkeypatch.setattr(batches_api, "get_settings", lambda: settings)
+
+    def override_session() -> Iterator[Session]:
+        with Session(engine) as request_session:
+            yield request_session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        with TestClient(app) as http:
+            # 1. Seed and process all eight real synthetic fixture images through the API worker.
+            seeded = http.post(f"/api/v1/batches/{batch_id}/demo")
+            assert seeded.status_code == 202
+            seeded_payload = seeded.json()
+            assert seeded_payload["accepted"] == 8
+            assert seeded_payload["replayed"] is False
+            invoice_ids = {item["id"] for item in seeded_payload["invoices"]}
+
+            session.expire_all()
+            invoices = list(
+                session.scalars(select(Invoice).where(Invoice.batch_id == batch_id))
+            )
+            assert len(invoices) == 8
+            by_fixture = {invoice.fixture_id: invoice for invoice in invoices}
+            assert len(by_fixture) == 8
+
+            initial_attempts = list(
+                session.scalars(
+                    select(ProcessingAttempt)
+                    .join(Invoice, Invoice.id == ProcessingAttempt.invoice_id)
+                    .where(Invoice.batch_id == batch_id)
+                )
+            )
+            assert len(initial_attempts) == 8
+            assert all(
+                attempt.status is ProcessingAttemptStatus.SUCCEEDED
+                for attempt in initial_attempts
+            )
+
+            # Initial deterministic processing discovers the later duplicate in each pair.
+            initial_r4 = list(
+                session.scalars(
+                    select(InvoiceFinding)
+                    .join(Invoice, Invoice.id == InvoiceFinding.invoice_id)
+                    .where(
+                        Invoice.batch_id == batch_id,
+                        InvoiceFinding.rule_id == "R4_POSSIBLE_DUPLICATE",
+                        InvoiceFinding.status == FindingStatus.OPEN,
+                    )
+                )
+            )
+            assert len(initial_r4) == 2
+            assert {
+                session.get(Invoice, finding.invoice_id).fixture_id  # type: ignore[union-attr]
+                for finding in initial_r4
+            } == {"demo-002-duplicate", "demo-008-large-duplicate"}
+
+            replay = http.post(f"/api/v1/batches/{batch_id}/demo")
+            assert replay.status_code == 200
+            assert replay.json()["replayed"] is True
+            assert {item["id"] for item in replay.json()["invoices"]} == invoice_ids
+            session.expire_all()
+            assert session.scalar(
+                select(func.count(ProcessingAttempt.id))
+                .join(Invoice, Invoice.id == ProcessingAttempt.invoice_id)
+                .where(Invoice.batch_id == batch_id)
+            ) == 8
+
+            # 2. Add a persisted R3 supporting record. The endpoint must supersede attempt 1,
+            # queue attempt 2 and execute it after the CheckRecord transaction commits.
+            large_invoice = by_fixture["demo-003-large-purchase"]
+            support_image = Image.new("RGB", (600, 400), "white")
+            support_draw = ImageDraw.Draw(support_image)
+            support_draw.text((40, 40), "SYNTHETIC R3 CHECK RECORD", fill="black")
+            support_draw.text((40, 100), "Backend integration test only", fill="black")
+            support_buffer = BytesIO()
+            support_image.save(support_buffer, format="PNG")
+            support_image.close()
+
+            check_response = http.post(
+                f"/api/v1/invoices/{large_invoice.id}/check-records",
+                data={"document_kind": "purchase_verification_record"},
+                files={
+                    "file": (
+                        "synthetic-r3-support.png",
+                        support_buffer.getvalue(),
+                        "image/png",
+                    )
+                },
+            )
+            assert check_response.status_code == 201
+            assert check_response.json()["document_kind"] == "purchase_verification_record"
+
+            session.expire_all()
+            large_invoice = session.get(Invoice, large_invoice.id)
+            assert large_invoice is not None
+            large_attempts = list(
+                session.scalars(
+                    select(ProcessingAttempt)
+                    .where(ProcessingAttempt.invoice_id == large_invoice.id)
+                    .order_by(ProcessingAttempt.attempt_number)
+                )
+            )
+            assert [attempt.status for attempt in large_attempts] == [
+                ProcessingAttemptStatus.SUPERSEDED,
+                ProcessingAttemptStatus.SUCCEEDED,
+            ]
+            assert large_attempts[1].retry_of_id == large_attempts[0].id
+            assert large_invoice.status is InvoiceStatus.READY
+            assert session.scalar(
+                select(func.count(CheckRecord.id)).where(
+                    CheckRecord.invoice_id == large_invoice.id
+                )
+            ) == 1
+            assert session.scalar(
+                select(func.count(InvoiceFinding.id)).where(
+                    InvoiceFinding.invoice_id == large_invoice.id,
+                    InvoiceFinding.rule_id == "R3_CHECK_RECORD",
+                    InvoiceFinding.status == FindingStatus.OPEN,
+                )
+            ) == 0
+
+            # 3. Simulate a retryable provider failure on an existing demo invoice and use the
+            # actual retry endpoint. The worker should succeed on the same source/page IDs.
+            retry_invoice = by_fixture["demo-006-missing-buyer-name"]
+            previous_retry = session.get(
+                ProcessingAttempt, retry_invoice.current_attempt_id
+            )
+            assert previous_retry is not None
+            assert previous_retry.status is ProcessingAttemptStatus.SUCCEEDED
+            previous_retry.status = ProcessingAttemptStatus.FAILED
+            previous_retry.error_code = "PROVIDER_UNAVAILABLE"
+            previous_retry.finished_at = datetime.now(UTC)
+            retry_invoice.status = InvoiceStatus.FAILED
+            session.commit()
+
+            retry_response = http.post(f"/api/v1/invoices/{retry_invoice.id}/retry")
+            assert retry_response.status_code == 202
+            assert retry_response.json()["id"] == str(retry_invoice.id)
+            assert retry_response.json()["attempt_number"] == 2
+
+            session.expire_all()
+            retry_invoice = session.get(Invoice, retry_invoice.id)
+            assert retry_invoice is not None
+            retry_attempts = list(
+                session.scalars(
+                    select(ProcessingAttempt)
+                    .where(ProcessingAttempt.invoice_id == retry_invoice.id)
+                    .order_by(ProcessingAttempt.attempt_number)
+                )
+            )
+            assert [attempt.status for attempt in retry_attempts] == [
+                ProcessingAttemptStatus.SUPERSEDED,
+                ProcessingAttemptStatus.SUCCEEDED,
+            ]
+            assert retry_attempts[1].retry_of_id == retry_attempts[0].id
+            assert retry_invoice.status is InvoiceStatus.READY
+
+            # 4. Persist a stale QUEUED attempt without scheduling any request BackgroundTask.
+            # The already-running FastAPI lifespan dispatcher must discover and execute it.
+            duplicate_invoice = by_fixture["demo-001-clean"]
+            queued_attempt = processing.queue_invoice_reprocessing(session, duplicate_invoice)
+            queued_attempt.queued_at = datetime.now(UTC) - timedelta(minutes=5)
+            queued_attempt_id = queued_attempt.id
+            duplicate_invoice_id = duplicate_invoice.id
+            session.commit()
+
+            deadline = time.monotonic() + 30
+            while True:
+                session.expire_all()
+                dispatched_attempt = session.get(ProcessingAttempt, queued_attempt_id)
+                assert dispatched_attempt is not None
+                if dispatched_attempt.status in {
+                    ProcessingAttemptStatus.SUCCEEDED,
+                    ProcessingAttemptStatus.FAILED,
+                }:
+                    break
+                if time.monotonic() >= deadline:
+                    pytest.fail("lifespan dispatcher did not redispatch the stale QUEUED attempt")
+                time.sleep(0.2)
+
+            assert dispatched_attempt.status is ProcessingAttemptStatus.SUCCEEDED
+            duplicate_invoice = session.get(Invoice, duplicate_invoice_id)
+            assert duplicate_invoice is not None
+            assert duplicate_invoice.status is InvoiceStatus.READY
+            duplicate_attempts = list(
+                session.scalars(
+                    select(ProcessingAttempt)
+                    .where(ProcessingAttempt.invoice_id == duplicate_invoice_id)
+                    .order_by(ProcessingAttempt.attempt_number)
+                )
+            )
+            assert [attempt.status for attempt in duplicate_attempts] == [
+                ProcessingAttemptStatus.SUPERSEDED,
+                ProcessingAttemptStatus.SUCCEEDED,
+            ]
+
+            # 5. The reprocessed first member of each duplicate pair now sees its retained
+            # counterpart. Both sides of both pairs must have persisted evidence and findings.
+            session.expire_all()
+            final_invoices = list(
+                session.scalars(select(Invoice).where(Invoice.batch_id == batch_id))
+            )
+            final_r4 = list(
+                session.scalars(
+                    select(InvoiceFinding)
+                    .join(Invoice, Invoice.id == InvoiceFinding.invoice_id)
+                    .where(
+                        Invoice.batch_id == batch_id,
+                        InvoiceFinding.rule_id == "R4_POSSIBLE_DUPLICATE",
+                        InvoiceFinding.status == FindingStatus.OPEN,
+                    )
+                )
+            )
+            assert len(final_r4) == 4
+            actual_pairs: dict[str, str] = {}
+            for finding in final_r4:
+                subject = session.get(Invoice, finding.invoice_id)
+                assert subject is not None and subject.fixture_id is not None
+                candidates = finding.evidence_json["candidates"]
+                assert len(candidates) == 1
+                candidate_invoice = session.get(
+                    Invoice, uuid.UUID(candidates[0]["candidate_invoice_id"])
+                )
+                assert (
+                    candidate_invoice is not None
+                    and candidate_invoice.fixture_id is not None
+                )
+                actual_pairs[subject.fixture_id] = candidate_invoice.fixture_id
+            assert actual_pairs == {
+                "demo-001-clean": "demo-002-duplicate",
+                "demo-002-duplicate": "demo-001-clean",
+                "demo-003-large-purchase": "demo-008-large-duplicate",
+                "demo-008-large-duplicate": "demo-003-large-purchase",
+            }
+
+            # 6. Recalculate VAT-at-risk independently from persisted Invoice/Findings rows
+            # and compare it to the Batch rollup written by the processing workers.
+            all_findings = list(
+                session.scalars(
+                    select(InvoiceFinding)
+                    .join(Invoice, Invoice.id == InvoiceFinding.invoice_id)
+                    .where(Invoice.batch_id == batch_id)
+                )
+            )
+            findings_by_invoice: dict[uuid.UUID, list[FindingState]] = defaultdict(list)
+            for finding in all_findings:
+                findings_by_invoice[finding.invoice_id].append(
+                    FindingState(
+                        severity=str(finding.severity),
+                        status=str(finding.status),
+                    )
+                )
+            calculated = compute_vat_at_risk(
+                RiskInvoice(
+                    status=str(invoice.status),
+                    input_vat_fils=invoice.input_vat_fils,
+                    findings=tuple(findings_by_invoice[invoice.id]),
+                )
+                for invoice in final_invoices
+                if invoice.deleted_at is None
+            )
+            final_batch = session.get(Batch, batch_id)
+            assert final_batch is not None
+            assert final_batch.status is BatchStatus.COMPLETED_WITH_REVIEW
+            assert final_batch.vat_at_risk_fils == calculated.vat_at_risk_fils == 150_500
+            assert (
+                final_batch.vat_at_risk_unquantified_invoice_count
+                == calculated.unquantified_invoice_count
+                == 0
+            )
+
+            # All eight current attempts succeeded; three previous attempts were superseded
+            # by CheckRecord reprocessing, retry, and lost-queue recovery respectively.
+            all_attempts = list(
+                session.scalars(
+                    select(ProcessingAttempt)
+                    .join(Invoice, Invoice.id == ProcessingAttempt.invoice_id)
+                    .where(Invoice.batch_id == batch_id)
+                )
+            )
+            assert len(final_invoices) == 8
+            assert len(all_attempts) == 11
+            assert sum(
+                attempt.status is ProcessingAttemptStatus.SUCCEEDED
+                for attempt in all_attempts
+            ) == 8
+            assert sum(
+                attempt.status is ProcessingAttemptStatus.SUPERSEDED
+                for attempt in all_attempts
+            ) == 3
+            for invoice in final_invoices:
+                assert invoice.current_attempt_id is not None
+                current_attempt = session.get(ProcessingAttempt, invoice.current_attempt_id)
+                assert current_attempt is not None
+                assert current_attempt.status is ProcessingAttemptStatus.SUCCEEDED
+
+    finally:
+        app.dependency_overrides.pop(get_session, None)

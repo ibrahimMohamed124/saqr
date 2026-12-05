@@ -1,0 +1,288 @@
+{
+  "version": "saqr-demo-2026-12-05-v1",
+  "description": "Synthetic invoice sources for the Saqr processing walkthrough. Not legal guidance.",
+  "fixtures": [
+    {
+      "fixture_id": "demo-001-clean",
+      "filename": "demo-001-clean.png",
+      "extraction": {
+        "document_label": "Tax Invoice",
+        "supplier": {
+          "name": "Desert Office Supplies LLC",
+          "address": "Dubai, United Arab Emirates",
+          "trn": "100000000000001"
+        },
+        "buyer": {
+          "name": "Saqr Demo Trading LLC",
+          "address": "Abu Dhabi, United Arab Emirates",
+          "trn": "100000000000002"
+        },
+        "invoice_number": "INV-1001",
+        "invoice_date": "2026-12-01",
+        "currency": "AED",
+        "line_items": [
+          {
+            "description": "Office supplies",
+            "quantity": 1.0,
+            "unit_price_fils": 100000,
+            "taxable_amount_fils": 100000,
+            "vat_rate": 5.0,
+            "vat_amount_fils": 5000
+          }
+        ],
+        "subtotal_fils": 100000,
+        "total_vat_fils": 5000,
+        "grand_total_fils": 105000,
+        "source_language": "en",
+        "extraction_warnings": []
+      }
+    },
+    {
+      "fixture_id": "demo-002-duplicate",
+      "filename": "demo-002-duplicate.png",
+      "extraction": {
+        "document_label": "Tax Invoice",
+        "supplier": {
+          "name": "Desert Office Supplies LLC",
+          "address": "Dubai, United Arab Emirates",
+          "trn": "100000000000001"
+        },
+        "buyer": {
+          "name": "Saqr Demo Trading LLC",
+          "address": "Abu Dhabi, United Arab Emirates",
+          "trn": "100000000000002"
+        },
+        "invoice_number": "INV-1001",
+        "invoice_date": "2026-12-01",
+        "currency": "AED",
+        "line_items": [
+          {
+            "description": "Office supplies",
+            "quantity": 1.0,
+            "unit_price_fils": 100000,
+            "taxable_amount_fils": 100000,
+            "vat_rate": 5.0,
+            "vat_amount_fils": 5000
+          }
+        ],
+        "subtotal_fils": 100000,
+        "total_vat_fils": 5000,
+        "grand_total_fils": 105000,
+        "source_language": "en",
+        "extraction_warnings": []
+      }
+    },
+    {
+      "fixture_id": "demo-003-large-purchase",
+      "filename": "demo-003-large-purchase.png",
+      "extraction": {
+        "document_label": "Tax Invoice",
+        "supplier": {
+          "name": "Gulf Equipment LLC",
+          "address": "Dubai, United Arab Emirates",
+          "trn": "100000000000003"
+        },
+        "buyer": {
+          "name": "Saqr Demo Trading LLC",
+          "address": "Abu Dhabi, United Arab Emirates",
+          "trn": "100000000000002"
+        },
+        "invoice_number": "INV-3003",
+        "invoice_date": "2026-12-02",
+        "currency": "AED",
+        "line_items": [
+          {
+            "description": "Industrial equipment",
+            "quantity": 1.0,
+            "unit_price_fils": 1200000,
+            "taxable_amount_fils": 1200000,
+            "vat_rate": 5.0,
+            "vat_amount_fils": 60000
+          }
+        ],
+        "subtotal_fils": 1200000,
+        "total_vat_fils": 60000,
+        "grand_total_fils": 1260000,
+        "source_language": "en",
+        "extraction_warnings": []
+      }
+    },
+    {
+      "fixture_id": "demo-004-vat-mismatch",
+      "filename": "demo-004-vat-mismatch.png",
+      "extraction": {
+        "document_label": "Tax Invoice",
+        "supplier": {
+          "name": "Oasis Services LLC",
+          "address": "Dubai, United Arab Emirates",
+          "trn": "100000000000004"
+        },
+        "buyer": {
+          "name": "Saqr Demo Trading LLC",
+          "address": "Abu Dhabi, United Arab Emirates",
+          "trn": "100000000000002"
+        },
+        "invoice_number": "INV-4004",
+        "invoice_date": "2026-12-02",
+        "currency": "AED",
+        "line_items": [
+          {
+            "description": "Professional services",
+            "quantity": 1.0,
+            "unit_price_fils": 200000,
+            "taxable_amount_fils": 200000,
+            "vat_rate": 5.0,
+            "vat_amount_fils": 10000
+          }
+        ],
+        "subtotal_fils": 200000,
+        "total_vat_fils": 9000,
+        "grand_total_fils": 210000,
+        "source_language": "en",
+        "extraction_warnings": []
+      }
+    },
+    {
+      "fixture_id": "demo-005-missing-supplier-trn",
+      "filename": "demo-005-missing-supplier-trn.png",
+      "extraction": {
+        "document_label": "Tax Invoice",
+        "supplier": {
+          "name": "Pearl Stationery LLC",
+          "address": "Dubai, United Arab Emirates",
+          "trn": null
+        },
+        "buyer": {
+          "name": "Saqr Demo Trading LLC",
+          "address": "Abu Dhabi, United Arab Emirates",
+          "trn": "100000000000002"
+        },
+        "invoice_number": "INV-5005",
+        "invoice_date": "2026-12-03",
+        "currency": "AED",
+        "line_items": [
+          {
+            "description": "Stationery",
+            "quantity": 1.0,
+            "unit_price_fils": 80000,
+            "taxable_amount_fils": 80000,
+            "vat_rate": 5.0,
+            "vat_amount_fils": 4000
+          }
+        ],
+        "subtotal_fils": 80000,
+        "total_vat_fils": 4000,
+        "grand_total_fils": 84000,
+        "source_language": "en",
+        "extraction_warnings": []
+      }
+    },
+    {
+      "fixture_id": "demo-006-missing-buyer-name",
+      "filename": "demo-006-missing-buyer-name.png",
+      "extraction": {
+        "document_label": "Tax Invoice",
+        "supplier": {
+          "name": "Falcon Logistics LLC",
+          "address": "Dubai, United Arab Emirates",
+          "trn": "100000000000006"
+        },
+        "buyer": {
+          "name": null,
+          "address": "Abu Dhabi, United Arab Emirates",
+          "trn": "100000000000002"
+        },
+        "invoice_number": "INV-6006",
+        "invoice_date": "2026-12-03",
+        "currency": "AED",
+        "line_items": [
+          {
+            "description": "Freight service",
+            "quantity": 1.0,
+            "unit_price_fils": 150000,
+            "taxable_amount_fils": 150000,
+            "vat_rate": 5.0,
+            "vat_amount_fils": 7500
+          }
+        ],
+        "subtotal_fils": 150000,
+        "total_vat_fils": 7500,
+        "grand_total_fils": 157500,
+        "source_language": "en",
+        "extraction_warnings": []
+      }
+    },
+    {
+      "fixture_id": "demo-007-source-review",
+      "filename": "demo-007-source-review.png",
+      "extraction": {
+        "document_label": "Tax Invoice",
+        "supplier": {
+          "name": "Crescent Retail LLC",
+          "address": "Dubai, United Arab Emirates",
+          "trn": "100000000000007"
+        },
+        "buyer": {
+          "name": "Saqr Demo Trading LLC",
+          "address": "Abu Dhabi, United Arab Emirates",
+          "trn": "100000000000002"
+        },
+        "invoice_number": "INV-7007",
+        "invoice_date": "2026-12-04",
+        "currency": "AED",
+        "line_items": [
+          {
+            "description": "Retail materials",
+            "quantity": 1.0,
+            "unit_price_fils": 90000,
+            "taxable_amount_fils": 90000,
+            "vat_rate": 5.0,
+            "vat_amount_fils": 4500
+          }
+        ],
+        "subtotal_fils": 90000,
+        "total_vat_fils": 4500,
+        "grand_total_fils": 94500,
+        "source_language": "en",
+        "extraction_warnings": [
+          "One source field is partially obscured."
+        ]
+      }
+    },
+    {
+      "fixture_id": "demo-008-large-duplicate",
+      "filename": "demo-008-large-duplicate.png",
+      "extraction": {
+        "document_label": "Tax Invoice",
+        "supplier": {
+          "name": "Gulf Equipment LLC",
+          "address": "Dubai, United Arab Emirates",
+          "trn": "100000000000003"
+        },
+        "buyer": {
+          "name": "Saqr Demo Trading LLC",
+          "address": "Abu Dhabi, United Arab Emirates",
+          "trn": "100000000000002"
+        },
+        "invoice_number": "INV-3003",
+        "invoice_date": "2026-12-02",
+        "currency": "AED",
+        "line_items": [
+          {
+            "description": "Industrial equipment",
+            "quantity": 1.0,
+            "unit_price_fils": 1200000,
+            "taxable_amount_fils": 1200000,
+            "vat_rate": 5.0,
+            "vat_amount_fils": 60000
+          }
+        ],
+        "subtotal_fils": 1200000,
+        "total_vat_fils": 60000,
+        "grand_total_fils": 1260000,
+        "source_language": "en",
+        "extraction_warnings": []
+      }
+    }
+  ]
+}

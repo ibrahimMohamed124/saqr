@@ -167,6 +167,7 @@ class ProcessingAttempt(Base):
         ),
         UniqueConstraint("invoice_id", "id", name="uq_processing_attempts_invoice_id_id"),
         CheckConstraint("attempt_number >= 1", name="attempt_number_positive"),
+        Index("ix_processing_attempts_status_queued_at", "status", "queued_at"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -179,6 +180,7 @@ class ProcessingAttempt(Base):
         nullable=False,
         default=ProcessingAttemptStatus.QUEUED,
     )
+    queued_at: Mapped[datetime] = created_at_col()
     started_at: Mapped[datetime | None] = timestamp_col()
     heartbeat_at: Mapped[datetime | None] = timestamp_col()
     finished_at: Mapped[datetime | None] = timestamp_col()

@@ -29,6 +29,18 @@ Supporting R3 records use the separate `POST /api/v1/invoices/{invoice_id}/check
 
 This demo API does not yet provide authentication or tenant isolation. A private filesystem path and private API route are not an authorization boundary; use synthetic data only until those controls are designed and implemented. General upload idempotency semantics also remain open; uploads do not currently implement an idempotency key.
 
+## Processing, recovery and demo batch (I.05)
+
+`POST /api/v1/batches/{batch_id}/invoices` now creates a queued `ProcessingAttempt` for every accepted invoice and dispatches in-process background work. Each worker owns its database sessions, records heartbeat/terminal state, runs source reliability and deterministic R1–R4 rules, and persists findings plus batch-level VAT-at-risk totals only while its attempt is still current. `POST /api/v1/invoices/{invoice_id}/retry` accepts only failed invoices with a retryable processing error, preserves the invoice ID and creates a linked attempt. Stale RUNNING attempts are marked retryable; a database-backed lifespan dispatcher redispatches current QUEUED attempts older than `PROCESSING_QUEUE_GRACE_SECONDS` (default 30 seconds) after a restart or lost in-process task. Late output from superseded attempts is discarded.
+
+Attaching a CheckRecord commits the supporting document and queues a replacement processing attempt in the same database transaction. The previous attempt is superseded, so R3 is evaluated against the new persisted document-kind snapshot even when the first worker had already started or completed. The post-extraction R4 candidate read, evaluation and persistence are serialized with a lock on the owning Client row; provider/OCR calls stay outside that transaction.
+
+`POST /api/v1/batches/{batch_id}/demo` seeds eight synthetic PNG invoices from `data/demo/manifest-v1.json`. It uses the same page storage, attempt lifecycle, reliability gate and rule/persistence path. Repeating the same seed returns HTTP 200 and the existing invoice IDs; a non-empty or different-seed batch returns HTTP 409. The synthetic adapters are demo-only and never selected for real uploads.
+
+Real invoice processing requires `LLM_PROVIDER=openai`, a supported `LLM_MODEL`, `LLM_API_KEY`, `OCR_ENGINE=tesseract` and installed Tesseract language data. The example's `LLM_PROVIDER=mock` deliberately fails closed for real invoices with `PROVIDER_UNAVAILABLE`; it is not a silent mock-extraction fallback. Processing budgets and heartbeat/stale thresholds are configurable through the `PROCESSING_*` settings in `.env.example`.
+
+FastAPI `BackgroundTasks` remains an in-process MVP dispatch mechanism, not a durable broker. The lifespan dispatcher recovers stale persisted QUEUED rows while the API is running and resumes them after restart, but production should move dispatch to a durable external queue/worker for stronger availability. The batch VAT-at-risk fields are persisted but not yet exposed through the complete batch DTO/API; that belongs to I.06.
+
 ## Checks
 
 ```bash
@@ -38,7 +50,7 @@ uv run mypy app
 uv run alembic check
 ```
 
-PostgreSQL persistence, private invoice uploads, canonical page retrieval and separate CheckRecord uploads are implemented. Deterministic VAT services, processing/recovery orchestration and report APIs remain tracked in I.04–I.06. The VAT YAML is a provisional engineering fixture, not an approved legal ruleset. See `docs/26-backend-execution-contract.md` and `docs/plans/PLAN.md`.
+PostgreSQL persistence, private uploads, the I.04 deterministic VAT/risk services and I.05 processing/retry/demo orchestration are implemented on the local feature branch. Run migrations before testing: `uv run alembic upgrade head`. R1–R4 YAML values are provisional engineering fixtures, not approved FTA/legal tax policy. Full-suite and PostgreSQL evidence is tracked in `docs/plans/tasks/I.04-deterministic-vat-rules.md` and `docs/plans/tasks/I.05-processing-recovery-and-demo.md`; the I.06 API/report/frontend contracts remain open. See `docs/26-backend-execution-contract.md` and `docs/plans/PLAN.md`.
 
 ## Migrations
 

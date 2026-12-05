@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,13 @@ class Settings(BaseSettings):
     tts_enabled: bool = False
     elevenlabs_api_key: str = ""
     ruleset_path: str = "app/rules/config.yaml"
+    processing_timeout_seconds: float = Field(default=60.0, gt=0, le=300)
+    processing_output_tokens_per_call: int = Field(default=1600, gt=0, le=8000)
+    processing_total_output_tokens: int = Field(default=3200, gt=0, le=16000)
+    processing_min_ocr_confidence: float = Field(default=75.0, gt=0, le=100)
+    processing_heartbeat_seconds: float = Field(default=10.0, gt=0, le=60)
+    processing_stale_after_seconds: int = Field(default=180, gt=0, le=3600)
+    processing_queue_grace_seconds: int = Field(default=30, gt=0, le=600)
     log_level: str = "INFO"
 
     model_config = SettingsConfigDict(

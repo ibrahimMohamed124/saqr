@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
@@ -18,13 +21,27 @@ from app.core.errors import (
     UPLOAD_TOO_LARGE,
     ApiError,
 )
+from app.services.processing import queued_attempt_dispatcher
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    dispatcher = asyncio.create_task(queued_attempt_dispatcher())
+    try:
+        yield
+    finally:
+        dispatcher.cancel()
+        with suppress(asyncio.CancelledError):
+            await dispatcher
+
 
 app = FastAPI(
     title="Saqr API",
     description="Invoice audit and supplier correction API",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

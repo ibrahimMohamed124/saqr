@@ -20,8 +20,11 @@ Severity = Literal["HIGH", "MEDIUM"]
 class R2Readiness(Protocol):
     """The explicit source-evidence decision produced by A.03."""
 
-    r2_ready: bool
-    policy_version: str
+    @property
+    def r2_ready(self) -> bool: ...
+
+    @property
+    def policy_version(self) -> str: ...
 
 
 @dataclass(frozen=True)
