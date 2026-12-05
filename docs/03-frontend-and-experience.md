@@ -137,6 +137,14 @@ Mood changes cross-fade in approximately 200 ms. `talking` is part of the mood e
 - Normalize candidate text before matching: Unicode normalization, digit conversion, whitespace collapse and punctuation cleanup. Preserve the original displayed value.
 - If the match is partial, ambiguous, multiple, or below configured confidence, return no box. The textual finding remains visible.
 
+## Approved Client Report UI refinement (Dec 4)
+
+Keep the original two-screen proposal and existing Saqr visual language. Do not redesign navigation, logo, palette, card styles or primary CTA. User approved the simplified original layout, not the later illustrative phone renderings.
+
+- **Report to client:** existing back header (Batch results / Client report), title only (no explanatory subtitle); white recipient card with mint icon, client name, finance contact and actual available contact channel; dark teal Action required tile with prominent invoice and supplier counts; Supplier follow-ups section with white cards, supplier names, invoice counts, existing risk badges and concise issue rows; shared dark teal Preview report CTA with gold arrow. No standalone duplicate-exclusion annotation on this screen; preserve the relevant excluded-duplicate information in the verified report body. Counts/severity/eligibility must come from verified server facts, not client-side tax inference.
+- **Message preview:** existing back header and EN/AR toggle, Ready to share title without subtitle; mint recipient/message panel and white chat preview card, emphasize the verified summary and supplier names; separate Forward-ready notes cards with supplier-specific text and individual copy icon. Keep only the green Open WhatsApp primary action in the normal configured-contact state; remove the always-visible report-level Copy report / Email row. If WhatsApp is missing, invalid or unavailable, expose appropriate Copy report and email fallback (email only if configured). Preserve necessary safety, missing-contact, validation and recovery messages; do not suppress them as decorative annotations.
+- Keep the full verified report and each supplier note reviewable; no invented contacts, direct supplier delivery or automatic send. Actual report-body composition (including whether notes are embedded) and live DTO agreement remain open. All illustrative names/counts are synthetic. No change to report eligibility, language parity, or OPENED/COPIED event semantics.
+
 ## Report actions and presentation
 
 - Show the selected client's finance contact clearly before opening an external app.

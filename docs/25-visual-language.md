@@ -159,8 +159,10 @@ Gaps are between blocks, top to bottom. "Shell" = 16px top padding, 20px gutter,
 | 5 Invoice detail | top bar (back) · 20 · invoice image card with overlays · 20 · Saqr callout · 24 · section header "Findings" · 12 · finding cards (10) · dock or CTA |
 | 5b Needs review | top bar (back) · 20 · page title + support · 20 · image card · 20 · facts card (rows with divider) · 16 · note · flex · primary CTA · 8 · secondary |
 | 6 Batch results | top bar (back) · 20 · risk tile (final) · 24 · filter chips · 14 · invoice cards · dock (Report to client) |
-| 7 Report to client | top bar (back) · 20 · page title + support · 20 · contact card · 24 · section header · 12 · supplier cards · flex · primary CTA |
-| 8 WhatsApp to client | top bar (back + language segmented control) · 20 · page title · 20 · chat preview card (flex) · 16 · WhatsApp CTA · 8 · text actions row |
+| 7 Report to client | top bar (back) · 20 · page title (no subtitle) · 20 · white contact card · 20 · dark ink action-required count tile · 24 · section header · 12 · supplier cards · flex · primary CTA |
+| 8 WhatsApp to client | top bar (back + language segmented control) · 20 · page title (no subtitle) · 20 · mint chat preview panel with white message card · 16 · supplier note cards with individual copy icons · 16 · WhatsApp CTA; report-level Copy/Email only as conditional fallback |
+
+Report UI refinement approved Dec 4: preserve the original page/card/CTA recipe; emphasize count tile numerals and verified summary/supplier names, remove decorative subtitles and standalone duplicate footnote (retain duplicate exclusion in verified message). Do not hide essential validation/recovery or missing-contact messages. See [03](03-frontend-and-experience.md#approved-client-report-ui-refinement-dec-4) for behavior.
 
 ## 8. Rules that prevent small defects
 
