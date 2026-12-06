@@ -4,6 +4,7 @@ from app.api.v1.batches import router as batches_router
 from app.api.v1.clients import router as clients_router
 from app.api.v1.invoices import router as invoices_router
 from app.api.v1.reports import router as reports_router
+from app.api.v1.scan_preview import router as scan_preview_router
 from app.core.config import get_settings
 from app.integrations.openai_compatible import describe_configuration
 
@@ -33,3 +34,5 @@ router.include_router(invoices_router, prefix="/invoices")
 router.include_router(clients_router, prefix="/clients")
 
 router.include_router(reports_router)
+
+router.include_router(scan_preview_router)

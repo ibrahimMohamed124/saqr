@@ -13,12 +13,12 @@ import { Skeleton } from "@/components/ui/Loading";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { CanonicalPageViewer } from "./CanonicalPageViewer";
 import { SaqrCallout } from "@/components/saqr/SaqrCallout";
-import { invoiceMood, verifiedSaqrLine } from "@/lib/saqr-mood";
+import { invoiceMood } from "@/lib/saqr-mood";
 import { getBrowserApi } from "@/lib/api";
 import { invoiceQuery, isTerminal } from "@/lib/api/queries";
 import type { Finding, InvoiceDetail } from "@/lib/api/contracts";
 import { findingPage } from "@/lib/invoice-review";
-import { spokenFinding } from "@/lib/saqr-speech";
+import { invoiceNarration } from "@/lib/saqr-narration";
 import { ApiError } from "@/lib/api/http";
 import { formatMoney } from "@/lib/format-money";
 
@@ -81,7 +81,7 @@ function ReviewContent({ invoice }: { invoice: InvoiceDetail }) {
   const viewer = useRef<HTMLDivElement>(null);
   const effectivePage = Math.min(pageIndex, Math.max(0, (invoice.pages?.length ?? 1) - 1));
   const ready = invoice.status === "READY";
-  const line = verifiedSaqrLine(invoice);
+  const narration = invoiceNarration(invoice);
   const manual = invoice.status === "NEEDS_MANUAL_REVIEW";
   const failed = invoice.status === "FAILED";
   const title = manual ? "Needs review" : failed ? "Processing failed" : ready ? "Invoice detail" : "Checking invoice";
@@ -94,8 +94,8 @@ function ReviewContent({ invoice }: { invoice: InvoiceDetail }) {
         {failed && <p className="text-support text-muted">This invoice could not be processed. Return to the batch for available recovery actions.</p>}
         {!isTerminal(invoice.status) && <p role="status" className="text-support text-muted">Checking in progress. Results will update when available.</p>}
       </div>
-      {line && <SaqrCallout key={invoice.id + ":" + line} mood={invoiceMood(invoice)} line={line} onSpeak={() => {
-        const target = spokenFinding(invoice, line);
+      {narration && <SaqrCallout key={invoice.id + ":" + narration.line} mood={invoiceMood(invoice)} line={narration.line} onSpeak={() => {
+        const target = narration.focus;
         if (target) { setPageIndex(target.page); setSelected(target.id); }
       }}/>}
       <div ref={viewer} className="min-w-0">

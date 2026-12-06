@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Card } from "@/components/ui/Card";
 import { Saqr } from "./Saqr";
@@ -10,12 +10,13 @@ import { localSpeechVoice, speechLocale } from "@/lib/saqr-speech";
 type Playback = "idle" | "loading" | "starting" | "speaking" | "unavailable";
 const VOICE_LOAD_TIMEOUT_MS = 3000;
 
-export function SaqrCallout({ mood, line, onSpeak }: { mood: SaqrMood; line: string; onSpeak?: () => void }) {
+export function SaqrCallout({ mood, line, onSpeak, autoPlay = false }: { mood: SaqrMood; line: string; onSpeak?: () => void; autoPlay?: boolean }) {
   const [playback, setPlayback] = useState<Playback>("idle");
   const active = useRef<SpeechSynthesisUtterance | null>(null);
   const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pending = useRef<(() => void) | null>(null);
   const pathname = usePathname();
+  const autoAttempted = useRef(false);
   const speaking = playback === "speaking";
   const playing = speaking || playback === "starting" || playback === "loading";
 
@@ -98,7 +99,7 @@ export function SaqrCallout({ mood, line, onSpeak }: { mood: SaqrMood; line: str
       if (voice) { startVoice(engine, voice); return; }
       setPlayback("loading");
       // Some browsers populate local voices only after the first getVoices().
-      // Register once per explicit tap; bound the wait and clean up on every exit.
+      // Register once per playback attempt; bound the wait and clean up on every exit.
       function cleanup() {
         if (pending.current !== cleanup) return;
         pending.current = null;
@@ -132,6 +133,19 @@ export function SaqrCallout({ mood, line, onSpeak }: { mood: SaqrMood; line: str
       setPlayback("unavailable");
     }
   }
+
+  const attemptAuto = useEffectEvent(() => {
+    if (autoAttempted.current || document.hidden || active.current || pending.current) return;
+    autoAttempted.current = true;
+    play();
+  });
+
+  useEffect(() => {
+    if (!autoPlay) return;
+    // A deferred attempt is cancelled by Strict Mode effect replay or navigation.
+    const timer = setTimeout(() => attemptAuto(), 0);
+    return () => clearTimeout(timer);
+  }, [autoPlay, line, pathname]);
 
   return (
     <Card tone="accent" className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-3 !rounded-tile">

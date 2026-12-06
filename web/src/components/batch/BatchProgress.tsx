@@ -14,6 +14,8 @@ import { Skeleton } from "@/components/ui/Loading";
 import { StatusBadge, type StatusTone } from "@/components/ui/StatusBadge";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { Saqr } from "@/components/saqr/Saqr";
+import { SaqrCallout } from "@/components/saqr/SaqrCallout";
+import { batchNarration } from "@/lib/saqr-narration";
 import { batchMood } from "@/lib/saqr-mood";
 import { getBrowserApi } from "@/lib/api";
 import { ApiError } from "@/lib/api/http";
@@ -91,6 +93,7 @@ function BatchPage({ batchId, isDemo }: { batchId: string; isDemo: boolean }) {
   const batch = query.data;
   const missing = query.error instanceof ApiError && query.error.status === 404;
   const view = batch ? batchPresentation(batch) : null;
+  const narration = batch && !retrying ? batchNarration(batch) : null;
   const [filter, setFilter] = useState<BatchFilter>("all");
   const [retry] = useState(createRetryController);
   const retryLock = useRef(false);
@@ -155,9 +158,9 @@ function BatchPage({ batchId, isDemo }: { batchId: string; isDemo: boolean }) {
                   <span className="text-title font-bold text-accent-soft" aria-hidden="true">AED</span>
                   <span className="min-w-0 break-all text-metric font-extrabold tabular-nums" aria-hidden="true">{formatMoney(batch.vat_at_risk_fils).replace("AED", "").trim()}</span>
                 </div>
-                <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_80px] items-center gap-2">
+                <div className={`grid min-w-0 items-center gap-2 ${narration ? "grid-cols-1" : "grid-cols-[minmax(0,1fr)_80px]"}`}>
                   <p role="status" className="flex w-fit max-w-full items-center gap-2 rounded-pill bg-white/10 px-3 py-2 text-label font-bold"><span aria-hidden="true" className="size-2 shrink-0 rounded-pill bg-gold" />{phaseLabels[view.phase]}</p>
-                  <Saqr mood={batchMood(batch)} size={80} />
+                  {!narration && <Saqr mood={batchMood(batch)} size={80} />}
                 </div>
                 {view.unknownRiskAmount && <p className="text-support text-accent-soft">{view.unquantified === null ? "Some flagged invoices have unknown VAT amounts." : `${view.unquantified} flagged invoice${view.unquantified === 1 ? "" : "s"} with unquantified VAT.`}</p>}
                 {view.terminal && (batch.progress.manual_review + batch.progress.failed > 0) && <p className="text-support text-accent-soft">Review and failed invoices are not confirmed clear.</p>}
@@ -173,6 +176,7 @@ function BatchPage({ batchId, isDemo }: { batchId: string; isDemo: boolean }) {
                 </Card>
               </div>
             </div>
+            {narration && <SaqrCallout key={batch.id} mood={batchMood(batch)} line={narration} autoPlay />}
             {retryError && (
               <Card className="grid gap-3" role="alert">
                 <p className="text-support font-semibold text-risk-high">{retryError}</p>

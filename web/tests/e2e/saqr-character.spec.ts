@@ -10,7 +10,8 @@ test("welcome, risk tile and invoice callout follow deterministic moods", async 
   // Assert one visible character, not one SVG across cached routes.
   const art = page.locator("[data-saqr-art]:visible");
   await expect(art).toHaveCount(1);
-  await expect(page.getByRole("region", { name: "Batch VAT at risk" }).locator("[data-saqr-art]:visible")).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Saqr says", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Batch VAT at risk" }).locator("[data-saqr-art]:visible")).toHaveCount(0);
   await expect(art).toHaveAttribute("data-mood", "alarmed");
   await expect(art.locator("[data-risk-mark]")).toHaveCount(1);
   await expect.poll(() => art.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
@@ -37,6 +38,7 @@ test("welcome, risk tile and invoice callout follow deterministic moods", async 
   await page.getByRole("link", { name: "Back to batch", exact: true }).click();
   await page.getByRole("link", { name: "Open DEMO-006" }).click();
   await expect(page.getByRole("heading", { name: "Needs review" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Saqr says" })).toHaveCount(0);
-  await expect(art).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Saqr says", exact: true })).toBeVisible();
+  await expect(art).toHaveCount(1);
+  await expect(art).toHaveAttribute("data-mood", "calm");
 });

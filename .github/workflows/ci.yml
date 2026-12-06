@@ -168,6 +168,9 @@ jobs:
       - name: Run browser regression and layout audit
         run: npm run test:e2e -- --project=${{ matrix.project }} --workers=2
 
+      - name: Run dedicated live-preview browser tests
+        run: npx playwright test --config=playwright.live-preview.config.ts --project=${{ matrix.project }} --workers=1
+
       - name: Upload browser evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
