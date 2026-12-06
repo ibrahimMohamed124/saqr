@@ -1,6 +1,6 @@
 import { MAX_BATCH_INVOICES, pageMimeTypes, type InvoicePage, type Batch, type Client, type ClientReport, type ReportEvent, type InvoiceDetail, type InvoiceSummary, type Locale, type SaqrApi } from "./contracts";
 import { ApiError } from "./http";
-import { demoCases, demoPageBlob, makeDemoInvoice, demoSupplierName } from "./fixtures";
+import { demoCases, demoPageBlob, makeDemoInvoice } from "./fixtures";
 
 type RecordItem = { summary: InvoiceSummary; detail: InvoiceDetail; readyAt: number; demoIndex?: number; file?: File };
 // Only already-prepared raster uploads may be previewed in the mock session.
@@ -29,6 +29,12 @@ async function uploadedPage(file: File): Promise<InvoicePage[]> {
 function mockId(kind: string) {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return "mock-" + kind + "-" + Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function fingerprint(value: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 type MockBatch = { clientId: string; items: RecordItem[]; reports: Map<Locale, ClientReport> };
@@ -121,31 +127,61 @@ export function createMockApi(now = Date.now): SaqrApi {
       check(signal); const b = get(id);
       const state = summary(id);
       if ((state.status !== "COMPLETED" && state.status !== "COMPLETED_WITH_REVIEW") || state.progress.ready === 0) throw new ApiError("BATCH_NOT_COMPLETE", 409);
-      // Only fixed synthetic fixture outcomes are eligible; user uploads never produce notes.
-      const notes: ClientReport["supplier_notes"] = b.items.flatMap(item => {
-        if ((item.demoIndex !== 1 && item.demoIndex !== 2) || visible(item).status !== "READY") return [];
-        const f = item.detail.findings.find(finding => finding.status === "OPEN");
-        if (!f) return [];
-        const name = demoSupplierName(item.demoIndex);
-        const issue = item.demoIndex === 1
-          ? (locale === "ar" ? "رقم التسجيل الضريبي للمورد مفقود" : "Missing supplier TRN")
-          : (locale === "ar" ? "اختلاف مبلغ ضريبة القيمة المضافة" : "VAT amount mismatch");
-        const request = item.demoIndex === 1
-          ? (locale === "ar" ? "يرجى تقديم فاتورة مصححة تتضمن بيانات المورد." : "Please provide a corrected invoice with supplier details.")
-          : (locale === "ar" ? "يرجى تقديم فاتورة مصححة لمبلغ الضريبة." : "Please provide a corrected invoice for the VAT discrepancy.");
-        return [{ id: f.id + "-note", supplier_key: "synthetic-" + item.demoIndex,
-          finding_ids: [f.id], body: item.summary.invoice_number + ": " + request,
-          follow_up: { supplier_name: name, invoice_ids: [item.summary.id], severity: f.severity, issues: [issue] } }];
+      const reportFacts = b.items.map(item => {
+        const invoice = visible(item);
+        const findings = invoice.status === "READY"
+          ? item.detail.findings.map(finding => ({
+            id: finding.id,
+            rule_id: finding.rule_id,
+            severity: finding.severity,
+            status: finding.status,
+          })).sort((left, right) => left.id.localeCompare(right.id))
+          : [];
+        return { id: item.summary.id, status: invoice.status, findings };
+      }).sort((left, right) => left.id.localeCompare(right.id));
+      const source_fingerprint = await fingerprint({
+        schema: "saqr-mock-report-source-v1",
+        policy_version: "i06-safe-subset-a05-pending-v1",
+        template_id: "client-summary-v2",
+        batch_id: id,
+        client_id: b.clientId,
+        invoices: reportFacts,
       });
+      const readyItems = b.items.filter(item => visible(item).status === "READY");
+      const findings = readyItems.flatMap(item => item.detail.findings);
+      const openCount = findings.filter(finding => finding.status === "OPEN").length;
+      const acceptedCount = findings.filter(finding => finding.status === "ACCEPTED").length;
+      const duplicateCount = findings.filter(finding =>
+        finding.status === "OPEN" && finding.rule_id === "R4_POSSIBLE_DUPLICATE").length;
       const warning = locale === "ar" ? "مثال تجريبي فقط. لا ترسل هذا التقرير." : "Synthetic demo summary only. Do not send this report.";
-      const invoiceCount = new Set(notes.flatMap(note => note.follow_up?.invoice_ids ?? [])).size;
-      const supplierCount = new Set(notes.map(note => note.supplier_key)).size;
+      const manualReviewCount = state.progress.manual_review;
+      const failedCount = state.progress.failed;
       const clientSummary = locale === "ar"
-        ? `عدد الفواتير التي تتطلب متابعة: ${invoiceCount}. عدد الموردين: ${supplierCount}. يرجى مراجعة نتائج الفحص.`
-        : `${invoiceCount} ${invoiceCount === 1 ? "invoice" : "invoices"} from ${supplierCount} ${supplierCount === 1 ? "supplier" : "suppliers"} need follow-up. Please review the check results.`;
+        ? [
+          "ملخص مراجعة ضريبة القيمة المضافة",
+          `الفواتير الجاهزة المشمولة: ${state.progress.ready}`,
+          `الملاحظات المفتوحة على الفواتير الجاهزة: ${openCount}`,
+          `الملاحظات المقبولة المستبعدة: ${acceptedCount}`,
+          `ملاحظات التكرار المحتمل المستبعدة من متابعة الموردين: ${duplicateCount}`,
+          "الملاحظات المستبعدة لعدم توفر محاولة المعالجة: 0",
+          `فواتير المراجعة اليدوية المستبعدة: ${manualReviewCount}`,
+          `الفواتير التي تعذر إكمال معالجتها والمستبعدة: ${failedCount}`,
+          "لا تتضمن هذه النسخة رسائل جاهزة لمتابعة الموردين.",
+        ].join("\n")
+        : [
+          "VAT review summary",
+          `Ready invoices included: ${state.progress.ready}`,
+          `Open findings on ready invoices: ${openCount}`,
+          `Accepted findings excluded: ${acceptedCount}`,
+          `Potential duplicate findings excluded from supplier follow-up: ${duplicateCount}`,
+          "Findings without attempt provenance excluded: 0",
+          `Manual-review invoices excluded: ${manualReviewCount}`,
+          `Failed invoices excluded: ${failedCount}`,
+          "No forward-ready supplier notes are included in this report.",
+        ].join("\n");
       const report: ClientReport = { id: next("report"), batch_id: id, client_id: b.clientId, is_demo: true,
-        language: locale, status: "DRAFT",
-        body: [warning, clientSummary].join("\n\n"), supplier_notes: notes };
+        language: locale, version: 1, source_fingerprint, is_current: true, status: "DRAFT",
+        body: [warning, clientSummary].join("\n\n"), supplier_notes: [] };
       const existing = b.reports.get(locale);
       if (existing) return structuredClone(existing);
       b.reports.set(locale, report); return structuredClone(report);

@@ -1,4 +1,9 @@
-from app.core.config import get_settings
+from pathlib import Path
+
+import yaml
+from sqlalchemy.engine import make_url
+
+from app.core.config import Settings, get_settings
 from app.db.base import Base
 from app.db.session import MAX_OVERFLOW, POOL_SIZE, create_db_engine
 
@@ -17,6 +22,24 @@ def test_engine_uses_postgres_url_finite_pool_and_pre_ping() -> None:
 
 def test_default_database_url_is_not_sqlite() -> None:
     assert get_settings().database_url.startswith("postgresql+psycopg://")
+
+
+def test_database_defaults_match_compose_host_port() -> None:
+    root = Path(__file__).resolve().parents[2]
+    default_url = Settings.model_fields["database_url"].default
+    assert isinstance(default_url, str)
+
+    example_url = next(
+        line.partition("=")[2]
+        for line in (root / "api/.env.example").read_text().splitlines()
+        if line.startswith("DATABASE_URL=")
+    )
+    compose = yaml.safe_load((root / "compose.yaml").read_text())
+    ports = compose["services"]["db"]["ports"]
+
+    assert default_url == example_url
+    assert make_url(default_url).port == 5433
+    assert "127.0.0.1:5433:5432" in ports
 
 
 def test_alembic_target_metadata_is_populated_after_models_import() -> None:

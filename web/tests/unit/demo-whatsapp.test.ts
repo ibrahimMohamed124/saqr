@@ -18,7 +18,7 @@ describe("synthetic WhatsApp rehearsal", () => {
     const { client, en, ar } = await fixture();
     const message = demoWhatsAppMessage(en, client, "mock", true)!;
     expect(message).toContain("SAQR DEMO");
-    expect(message).toContain("2 invoices from 2 suppliers need follow-up.");
+    expect(message).toContain("No supplier follow-up messages are included.");
     for (const report of [en, ar]) {
       const payload = demoWhatsAppMessage(report, client, "mock", true)!;
       for (const note of report.supplier_notes) {
@@ -33,7 +33,10 @@ describe("synthetic WhatsApp rehearsal", () => {
     expect(demoWhatsAppMessage({ ...en, is_demo: false }, client, "mock", true)).toBeNull();
     expect(demoWhatsAppMessage({ ...en, body: en.body + "private content" }, client, "mock", true)).toBeNull();
     expect(demoWhatsAppMessage(en, { ...client, id: "other" }, "mock", true)).toBeNull();
-    expect(demoWhatsAppMessage({ ...en, supplier_notes: [] }, client, "mock", true)).toBeNull();
+    expect(demoWhatsAppMessage({ ...en, supplier_notes: [] }, client, "mock", true)).not.toBeNull();
+    expect(demoWhatsAppMessage({ ...en, supplier_notes: [{
+      id: "unexpected", supplier_key: "supplier", finding_ids: ["finding"], body: "Private supplier note",
+    }] }, client, "mock", true)).toBeNull();
   });
   it("requires explicit international number and confirmation, generates only static test message", async () => {
     const { client, en } = await fixture();

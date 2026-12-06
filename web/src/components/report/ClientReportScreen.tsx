@@ -12,7 +12,7 @@ import { PrimaryCTA } from "@/components/ui/PrimaryCTA";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { getBrowserApi } from "@/lib/api";
 import type { Client, Locale } from "@/lib/api/contracts";
-import { isDefinitivePreparationFailure, isReportMissing } from "@/lib/report-preparation";
+import { isDefinitivePreparationFailure, isReportMissing, isReportStale } from "@/lib/report-preparation";
 import { batchQuery, clientsQuery, queryKeys } from "@/lib/api/queries";
 import { canPrepareReport, projectReport, reportClient, sameReportScope } from "@/lib/client-report";
 import { MessagePreview, previewLabels } from "./MessagePreview";
@@ -83,19 +83,21 @@ function ReportPage({ batchId, demo }: { batchId: string; demo: boolean }) {
     } catch { /* Never display malformed or unscoped report. */ }
   }
   const missing = !report.isFetching && isReportMissing(report.error);
+  const stale = !report.isFetching && isReportStale(report.error);
+  const needsPreparation = missing || stale;
   const batchPath = "/batches/" + encodeURIComponent(batchId) + (demo ? "?demo=1" : "");
 
   async function refreshReport() {
     // A read that started before the write settled is not reconciliation evidence.
     await cache.cancelQueries({ queryKey: queryKeys.report(batchId, locale), exact: true });
     const result = await report.refetch({ throwOnError: false });
-    if (result.isSuccess || (result.isError && isReportMissing(result.error))) {
+    if (result.isSuccess || (result.isError && (isReportMissing(result.error) || isReportStale(result.error)))) {
       setUncertainLocales(previous => previous.filter(value => value !== locale));
     }
   }
 
   async function prepare() {
-    if (locked.current || uncertain || !client || !missing || !eligible) return;
+    if (locked.current || uncertain || !client || !needsPreparation || !eligible) return;
     locked.current = true;
     setPreparing(true);
     setRejectedLocales(previous => previous.filter(value => value !== locale));
@@ -127,7 +129,7 @@ function ReportPage({ batchId, demo }: { batchId: string; demo: boolean }) {
   }
   const pending = batch.isPending || batch.isFetching || (eligible && !!batch.data?.client_id && (clients.isPending || clients.isFetching)) || (!!client && (report.isPending || report.isFetching));
   const footer = view && !preview ? <PrimaryCTA onClick={() => { setSelectedLocale("en"); setPreview(true); }}>Preview report</PrimaryCTA>
-    : client && missing && !uncertain ? <PrimaryCTA disabled={preparing} onClick={() => void prepare()}>{preparing ? labels.preparing : labels.prepare}</PrimaryCTA> : undefined;
+    : client && needsPreparation && !uncertain ? <PrimaryCTA disabled={preparing} onClick={() => void prepare()}>{preparing ? labels.preparing : labels.prepare}</PrimaryCTA> : undefined;
 
   return <AppShell header={<><SkipLink label="Skip to main content" /><div className="flex min-w-0 items-center gap-2"><div className="min-w-0 flex-1"><BackHeader href={batchPath} backLabel={preview ? "Back to client report" : "Back to batch results"} title={preview ? labels.header : "Client report"} eyebrow={preview ? "Client report" : "Batch results"} onBack={preview ? event => { event.preventDefault(); if (!preparing) setPreview(false); } : undefined}/></div>{preview ? <div role="group" aria-label="Report language" className="flex shrink-0 gap-1 rounded-pill bg-surface p-1" dir="ltr">
       {(["en", "ar"] as const).map(lang => <button key={lang} type="button" aria-pressed={locale === lang} disabled={preparing} onClick={() => setSelectedLocale(lang)} className={`min-h-11 min-w-11 rounded-pill px-2 text-label font-extrabold focus-visible:outline-2 focus-visible:outline-focus ${locale === lang ? "bg-foreground text-primary-foreground" : "text-foreground"}`}>{lang.toUpperCase()}</button>)}
@@ -140,8 +142,8 @@ function ReportPage({ batchId, demo }: { batchId: string; demo: boolean }) {
       {!pending && eligible && !client && <Card role="alert" className="grid gap-3"><p>{labels.clientError}</p><Button variant="secondary" onClick={() => void Promise.all([batch.refetch(), clients.refetch()])}>{labels.refresh}</Button></Card>}
       {client && !preview && <Recipient client={client}/>}
       {client && !pending && !preparing && !view && uncertain && <Card role="alert" className="grid gap-3"><p>{labels.uncertain}</p><Button variant="secondary" onClick={() => void refreshReport()}>{labels.refreshReport}</Button></Card>}
-      {client && !pending && !preparing && !view && !uncertain && !missing && <Card role="alert" className="grid gap-3"><p>{rejected ? labels.prepareRejected : labels.reportError}</p><Button variant="secondary" onClick={() => void refreshReport()}>{labels.refreshReport}</Button></Card>}
-      {client && !pending && !preparing && !view && !uncertain && missing && <Card role={rejected ? "alert" : undefined}><p className="text-support text-muted">{rejected ? labels.prepareRejected : labels.prepareHint}</p></Card>}
+      {client && !pending && !preparing && !view && !uncertain && !needsPreparation && <Card role="alert" className="grid gap-3"><p>{rejected ? labels.prepareRejected : labels.reportError}</p><Button variant="secondary" onClick={() => void refreshReport()}>{labels.refreshReport}</Button></Card>}
+      {client && !pending && !preparing && !view && !uncertain && needsPreparation && <Card role={rejected ? "alert" : undefined}><p className="text-support text-muted">{rejected ? labels.prepareRejected : stale ? (locale === "ar" ? "تغيرت نتائج المعالجة. أعد إعداد التقرير الحالي." : "Batch results changed. Prepare the current report.") : labels.prepareHint}</p></Card>}
       {view && !preview && <>
         <section aria-label="Action required" className="grid gap-3 rounded-tile bg-foreground p-5 text-primary-foreground">
           <p className="text-support font-bold text-accent-soft">Action required</p>

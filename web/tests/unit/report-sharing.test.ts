@@ -3,7 +3,7 @@ import { reportDestinations, sharingEnabled } from "@/lib/report-sharing";
 import type { Client, ClientReport } from "@/lib/api/contracts";
 
 const client: Client = { id: "client-1", display_name: "Example client", contact_whatsapp: "+971 50 000 0000", contact_email: "accounts@example.invalid" };
-const report: ClientReport = { id: "report-1", client_id: client.id, batch_id: "batch-1", language: "en", status: "DRAFT", is_demo: false, body: "Reviewed A & B\nInvoice 123", supplier_notes: [] };
+const report: ClientReport = { id: "report-1", client_id: client.id, batch_id: "batch-1", language: "en", version: 1, source_fingerprint: "a".repeat(64), is_current: true, status: "DRAFT", is_demo: false, body: "Reviewed A & B\nInvoice 123", supplier_notes: [] };
 
 describe("report sharing", () => {
   it("keeps live handoff disabled even if the environment flag is set", () => {
@@ -12,7 +12,6 @@ describe("report sharing", () => {
     expect(sharingEnabled(report, client, "mock", "true", false)).toBe(false);
     expect(sharingEnabled(report, client, "live", "true", true)).toBe(false);
     expect(sharingEnabled({ ...report, is_demo: true }, client, "live", "true", false)).toBe(false);
-    expect(sharingEnabled({ ...report, is_demo: undefined }, client, "live", "true", false)).toBe(false);
     expect(sharingEnabled(report, { ...client, id: "other" }, "live", "true", false)).toBe(false);
   });
   it("encodes exactly the selected report body for the scoped recipient, never supplier notes", () => {

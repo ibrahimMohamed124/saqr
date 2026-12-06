@@ -36,13 +36,38 @@ class AgentRun(Base):
             initially="DEFERRED",
         ),
         ForeignKeyConstraint(
+            ["invoice_id", "finding_id", "attempt_id"],
+            [
+                "invoice_findings.invoice_id",
+                "invoice_findings.id",
+                "invoice_findings.attempt_id",
+            ],
+            name="fk_agent_runs_finding_attempt_same_invoice",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+        ForeignKeyConstraint(
             ["invoice_id", "attempt_id"],
             ["processing_attempts.invoice_id", "processing_attempts.id"],
             name="fk_agent_runs_attempt_same_invoice",
             deferrable=True,
             initially="DEFERRED",
         ),
+        CheckConstraint(
+            "NOT recommendation_verified OR (finding_id IS NOT NULL AND attempt_id IS NOT NULL "
+            "AND status = 'SUCCEEDED' AND action IS NOT NULL AND template_id IS NOT NULL "
+            "AND report_treatment IS NOT NULL AND guard_version IS NOT NULL "
+            "AND recommendation_en IS NOT NULL AND recommendation_ar IS NOT NULL "
+            "AND jsonb_array_length(fact_refs_json) > 0)",
+            name="verified_recommendation_complete",
+        ),
+        CheckConstraint(
+            "report_treatment IS NULL OR report_treatment IN "
+            "('supplier_note', 'duplicate_summary', 'exclude')",
+            name="report_treatment_allowed",
+        ),
         Index("ix_agent_runs_invoice_id", "invoice_id"),
+        Index("ix_agent_runs_invoice_attempt", "invoice_id", "attempt_id"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -66,6 +91,12 @@ class AgentRun(Base):
     saqr_line: Mapped[str | None] = mapped_column(Text)
     # True only after the displayed line passed the server-side number guard.
     line_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Independent semantic-guard result; never inferred from line_verified.
+    recommendation_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    recommendation_en: Mapped[str | None] = mapped_column(Text)
+    recommendation_ar: Mapped[str | None] = mapped_column(Text)
+    report_treatment: Mapped[str | None] = mapped_column(Text)
+    guard_version: Mapped[str | None] = mapped_column(Text)
     template_id: Mapped[str | None] = mapped_column(Text)
     fact_refs_json: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
     created_at: Mapped[datetime] = created_at_col()

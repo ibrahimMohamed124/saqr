@@ -40,9 +40,16 @@ describe("runtime wire validation", () => {
     expect(() => decodeUpload({ batch_id: "batch", accepted: -1, invoices: [] })).toThrow(ContractError);
   });
   it("validates report language and supplier notes", () => {
-    const report = { id: "report", batch_id: "batch", language: "ar", body: "Synthetic", status: "DRAFT", supplier_notes: [{ id: "note", supplier_key: "supplier", finding_ids: ["finding"], body: "Example" }] };
+    const report = { id: "report", batch_id: "batch", client_id: "client", is_demo: true, language: "ar", version: 1, source_fingerprint: "a".repeat(64), is_current: true, body: "Synthetic", status: "DRAFT", supplier_notes: [] };
     expect(decodeReport(report)).toEqual(report);
     expect(() => decodeReport({ ...report, language: "fr" })).toThrow(ContractError);
     expect(() => decodeReport({ ...report, supplier_notes: null })).toThrow(ContractError);
+    for (const source_fingerprint of [undefined, "short", "g".repeat(64)]) {
+      expect(() => decodeReport({ ...report, source_fingerprint })).toThrow(ContractError);
+    }
+    for (const version of [0, -1, 1.5, "2"]) expect(() => decodeReport({ ...report, version })).toThrow(ContractError);
+    expect(() => decodeReport({ ...report, is_current: false })).toThrow(ContractError);
+    expect(() => decodeReport({ ...report, is_demo: undefined })).toThrow(ContractError);
+    expect(() => decodeReport({ ...report, client_id: undefined })).toThrow(ContractError);
   });
 });

@@ -8,12 +8,16 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     Date,
+    DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
     Text,
     UniqueConstraint,
+)
+from sqlalchemy import (
+    text as sql_text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -167,6 +171,7 @@ class ProcessingAttempt(Base):
         ),
         UniqueConstraint("invoice_id", "id", name="uq_processing_attempts_invoice_id_id"),
         CheckConstraint("attempt_number >= 1", name="attempt_number_positive"),
+        Index("ix_processing_attempts_status_queued_at", "status", "queued_at"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -178,6 +183,9 @@ class ProcessingAttempt(Base):
         pg_enum(ProcessingAttemptStatus, "processing_attempt_status"),
         nullable=False,
         default=ProcessingAttemptStatus.QUEUED,
+    )
+    queued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=sql_text("now()")
     )
     started_at: Mapped[datetime | None] = timestamp_col()
     heartbeat_at: Mapped[datetime | None] = timestamp_col()

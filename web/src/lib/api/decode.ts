@@ -127,12 +127,17 @@ export function decodeUpload(v: unknown): UploadReceipt {
 }
 export function decodeReport(v: unknown): ClientReport {
   const o = object(v);
-  if (o.is_demo !== undefined && typeof o.is_demo !== "boolean") throw new ContractError("report provenance");
+  if (typeof o.is_demo !== "boolean") throw new ContractError("report provenance");
+  const version = integer(o.version);
+  if (version < 1 || o.is_current !== true) throw new ContractError("report version");
+  const source_fingerprint = string(o.source_fingerprint);
+  if (!/^[0-9a-f]{64}$/.test(source_fingerprint)) throw new ContractError("report fingerprint");
   return {
     id: nonblank(o.id), batch_id: nonblank(o.batch_id),
-    ...(typeof o.is_demo === "boolean" ? { is_demo: o.is_demo } : {}),
-    ...(o.client_id === undefined ? {} : { client_id: nonblank(o.client_id) }),
+    is_demo: o.is_demo,
+    client_id: nonblank(o.client_id),
     language: oneOf(o.language, ["en", "ar"]), body: nonblank(o.body),
+    version, source_fingerprint, is_current: true,
     status: oneOf(o.status, ["DRAFT", "OPENED", "COPIED"]),
     supplier_notes: array(o.supplier_notes, v => {
       const n = object(v);

@@ -61,11 +61,11 @@ PostgreSQL is the only supported database for local development, CI and deployme
 | Invoice | Nullable input_vat_fils, normalized supplier_key, current attempt reference |
 | InvoicePage | Invoice ID, zero-based page index, canonical width/height in pixels, private file key, MIME; unique invoice/page |
 | CheckRecord | Invoice ID, private file metadata, document kind and review state |
-| InvoiceFinding | User-facing message, stable message_template_id, boxes_json JSONB |
-| AgentRun | saqr_mood, checked saqr_line, line_verified, template_id, fact_refs_json, attempt identity |
+| InvoiceFinding | User-facing message, stable message_template_id, boxes_json JSONB, exact processing attempt identity |
+| AgentRun | saqr_mood, checked saqr_line, line_verified, semantically verified recommendation fields, template/fact refs, exact finding and attempt identity |
 | ProcessingAttempt | Attempt ID/number, status, started/heartbeat/finished timestamps, retry parent, sanitized error |
 | IdempotencyRecord | Client ID, operation, scope_resource_id, key, request fingerprint, resource reference, status/expiry; unique (client_id, operation, scope_resource_id, key) |
-| ClientReport | Stable template ID; unique current report per batch/language |
+| ClientReport | Stable template ID, positive version and source fingerprint; unique (batch, language, version), with one partial-unique current version per batch/language |
 | SupplierNote | Template ID; unique per report/supplier key |
 | ReportStatusEvent | Append-only OPENED/COPIED event with idempotency reference |
 
@@ -89,7 +89,11 @@ All paths are relative to /api/v1.
 | GET | /invoices/{invoice_id}/pages/{page_index} | Private page resource for viewer/overlays; never reveal filesystem paths |
 | POST | /invoices/{invoice_id}/check-records | Attach supporting evidence for R3 |
 | POST | /invoices/{invoice_id}/retry | Retry only retryable FAILED invoices; same invoice ID, new attempt ID |
+| GET | /batches/{batch_id}/report | Read only the current report version whose source fingerprint matches the terminal batch |
+| POST | /batches/{batch_id}/report/generate | Return the current version or create a new immutable version when report facts change |
 | POST | /reports/{report_id}/events | Persist OPENED or COPIED local action; no delivery claim |
+
+Each report version retains its own ID, status and append-only events. A stale current version returns `REPORT_STALE` (409) and is not shown; generation after processing completes creates the next DRAFT version while keeping prior rows and events. A batch in PROCESSING has no readable report. Report source fingerprints cover canonical current-attempt facts, verified recommendation/template identity, and report policy/template versions.
 
 Report event contract:
 - Require an `Idempotency-Key` request header scoped by `(client_id, operation=report_event, report_id)`. Persist the report ID as `scope_resource_id` so the same key may safely be reused for a different report. The JSON body MUST be one of `{"event_type":"OPENED"}` or `{"event_type":"COPIED"}`.
@@ -99,7 +103,7 @@ Report event contract:
 - Append the event, update the report's denormalized status, and persist the idempotency result in one database transaction. Neither event implies WhatsApp/email delivery; `SENT` is not a valid status.
 
 Keep existing client/batch/invoice/report/trace endpoints. Stable error catalogue and HTTP mapping:
-REQUEST_VALIDATION_FAILED 422; UPLOAD_TYPE_NOT_ALLOWED 415; UPLOAD_INVALID_CONTENT 422; UPLOAD_TOO_LARGE 413; PDF_PAGE_LIMIT_EXCEEDED 422; BATCH_LIMIT_REACHED 409; IDEMPOTENCY_KEY_REUSED 409; DEMO_BATCH_NOT_EMPTY 409; INVOICE_NOT_RETRYABLE 409; RESOURCE_NOT_FOUND 404; REPORT_EVENT_INVALID 422; PROVIDER_TIMEOUT 504; PROVIDER_UNAVAILABLE 503; RATE_LIMITED 429; INTERNAL_ERROR 500.
+REQUEST_VALIDATION_FAILED 422; UPLOAD_TYPE_NOT_ALLOWED 415; UPLOAD_INVALID_CONTENT 422; UPLOAD_TOO_LARGE 413; PDF_PAGE_LIMIT_EXCEEDED 422; BATCH_LIMIT_REACHED 409; IDEMPOTENCY_KEY_REUSED 409; DEMO_BATCH_NOT_EMPTY 409; INVOICE_NOT_RETRYABLE 409; RESOURCE_NOT_FOUND 404; REPORT_NOT_FOUND 404; REPORT_EVENT_INVALID 422; REPORT_NOT_ELIGIBLE 409; REPORT_STALE 409; PROVIDER_TIMEOUT 504; PROVIDER_UNAVAILABLE 503; RATE_LIMITED 429; INTERNAL_ERROR 500.
 All use { error: { code, message, request_id } }. Never expose stacks, provider output, prompts, credentials or filesystem paths.
 
 Starting upload limits: 20 MiB/file (MAX_UPLOAD_BYTES), 20 MiB aggregate per multipart request plus bounded encoding overhead, and 30 pages/PDF (MAX_UPLOAD_PAGES). The aggregate request limit bounds Starlette temporary-file spooling before per-file validation; clients split larger queues across multiple requests. Allow PDF/JPEG/PNG/WebP only; validate signatures/content as well as MIME. One file is one invoice; a multipage PDF is one invoice with one InvoicePage per page. A PDF containing multiple invoices must be split before upload. Raster EXIF orientation is normalized; PDF pages are rendered to canonical PNG at 144 DPI. Dimensions must refer to the exact canonical page image used by OCR and UI overlays. Canonical rendering is currently bounded to 20 megapixels per page as a resource-safety limit, not a tax/product rule. Store the pages and original R3 supporting records outside the public web root under server-generated opaque keys; a private storage path does not itself provide authentication or tenant authorization.

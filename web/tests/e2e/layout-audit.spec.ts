@@ -93,7 +93,7 @@ for (const width of AUDIT_WIDTHS) {
     await expect(page.getByRole("heading", { name: "Batch results" })).toBeVisible({ timeout: 15000 });
     await page.getByRole("link", { name: "Report to client" }).click();
     await page.getByRole("button", { name: "Prepare report" }).click();
-    await expect(page.getByRole("list", { name: "Supplier follow-ups" }).locator(":scope > li")).toHaveCount(2);
+    await expect(page.getByRole("list", { name: "Supplier follow-ups" }).locator(":scope > li")).toHaveCount(0);
     await page.evaluate(async () => { await document.fonts.ready; });
     expect(await auditLayout(page)).toEqual([]);
     await page.getByRole("button", { name: "Preview report" }).click();

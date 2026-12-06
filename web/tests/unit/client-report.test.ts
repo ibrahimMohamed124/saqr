@@ -18,11 +18,12 @@ async function fixture() {
 }
 
 describe("client report projection", () => {
-  it("uses only the batch's client and verified fixture groups", async () => {
+  it("uses only the batch's client and follows the backend's empty-notes contract", async () => {
     const { batch, client, other, report } = await fixture();
     expect(reportClient(batch, [other, client])).toEqual(client);
     expect(client.contact_whatsapp).toBeUndefined();
-    expect(projectReport(batch, client, report)).toMatchObject({ invoiceCount: 2, supplierCount: 2 });
+    expect(projectReport(batch, client, report)).toMatchObject({ invoiceCount: 0, supplierCount: 0, groups: [] });
+    expect(report.supplier_notes).toEqual([]);
     expect(report.body).toContain("Do not send");
   });
   it("rejects mismatched or missing client and report identities", async () => {
@@ -30,12 +31,17 @@ describe("client report projection", () => {
     expect(() => reportClient(batch, [other])).toThrow();
     expect(() => reportClient({ ...batch, client_id: undefined }, [client])).toThrow();
     expect(() => projectReport(batch, other, report)).toThrow();
-    expect(() => projectReport(batch, client, { ...report, client_id: undefined })).toThrow();
+    expect(() => projectReport(batch, client, { ...report, client_id: "" })).toThrow();
     expect(() => projectReport(batch, client, { ...report, batch_id: "other" })).toThrow();
   });
   it("rejects duplicates, absent grouping and manual-review invoice references", async () => {
     const { batch, client, report } = await fixture();
-    const note = report.supplier_notes[0];
+    const ready = batch.invoices.find(i => i.status === "READY")!;
+    const note = {
+      id: "note-fixture", supplier_key: "name:fixture supplier", finding_ids: ["finding-fixture"],
+      body: "Synthetic deterministic note fixture",
+      follow_up: { supplier_name: "Fixture supplier", invoice_ids: [ready.id], severity: "HIGH" as const, issues: ["Fixture issue"] },
+    };
     expect(() => projectReport(batch, client, { ...report, supplier_notes: [note, note] })).toThrow();
     expect(() => projectReport(batch, client, { ...report, supplier_notes: [{ ...note, follow_up: undefined }] })).toThrow();
     const manual = batch.invoices.find(i => i.status === "NEEDS_MANUAL_REVIEW")!;

@@ -49,7 +49,9 @@ export function projectReport(batch: Batch, client: Client, report: ClientReport
 /** Structural scope parity only; backend A.05 owns semantic and numeric verification. */
 export function sameReportScope(en: ClientReport, ar: ClientReport): boolean {
   if (en.language !== "en" || ar.language !== "ar" || en.batch_id !== ar.batch_id
-      || en.client_id !== ar.client_id || en.is_demo !== ar.is_demo || en.id === ar.id) return false;
+      || en.client_id !== ar.client_id || en.is_demo !== ar.is_demo
+      || en.version !== ar.version || en.source_fingerprint !== ar.source_fingerprint
+      || en.id === ar.id) return false;
   const signature = (report: ClientReport) => JSON.stringify(report.supplier_notes.map(n => [
     n.supplier_key, [...n.finding_ids].sort(), [...(n.follow_up?.invoice_ids ?? [])].sort(), n.follow_up?.severity,
   ]).sort((a,b) => String(a[0]).localeCompare(String(b[0]))));

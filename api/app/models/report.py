@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, Index, Text, UniqueConstraint, Uuid
+from sqlalchemy import CheckConstraint, ForeignKey, Index, Text, UniqueConstraint, Uuid, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -17,11 +17,25 @@ if TYPE_CHECKING:
 
 
 class ClientReport(Base):
-    """One current report per (batch, language), addressed to the client's finance contact."""
+    """Immutable generated report version addressed to the client's finance contact."""
 
     __tablename__ = "client_reports"
     __table_args__ = (
-        UniqueConstraint("batch_id", "language", name="uq_client_reports_batch_language"),
+        UniqueConstraint(
+            "batch_id", "language", "version", name="uq_client_reports_batch_language_version"
+        ),
+        CheckConstraint("version >= 1", name="report_version_positive"),
+        CheckConstraint(
+            "source_fingerprint ~ '^[0-9a-f]{64}$'",
+            name="report_source_fingerprint_sha256",
+        ),
+        Index(
+            "uq_client_reports_current_batch_language",
+            "batch_id",
+            "language",
+            unique=True,
+            postgresql_where=text("is_current"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -31,6 +45,9 @@ class ClientReport(Base):
     language: Mapped[ReportLanguage] = mapped_column(
         pg_enum(ReportLanguage, "report_language"), nullable=False
     )
+    version: Mapped[int] = mapped_column(nullable=False, default=1)
+    is_current: Mapped[bool] = mapped_column(nullable=False, default=True)
+    source_fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[ReportStatus] = mapped_column(
         pg_enum(ReportStatus, "report_status"), nullable=False, default=ReportStatus.DRAFT
@@ -63,9 +80,7 @@ class SupplierNote(Base):
         ForeignKey("client_reports.id", ondelete="CASCADE"), nullable=False
     )
     supplier_key: Mapped[str] = mapped_column(Text, nullable=False)
-    finding_ids: Mapped[list[uuid.UUID]] = mapped_column(
-        ARRAY(Uuid), nullable=False, default=list
-    )
+    finding_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(Uuid), nullable=False, default=list)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     template_id: Mapped[str] = mapped_column(Text, nullable=False)
 

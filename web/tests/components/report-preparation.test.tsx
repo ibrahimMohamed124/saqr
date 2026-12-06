@@ -31,6 +31,19 @@ async function fixture() {
 const prepare = () => screen.findByRole("button", { name: "Prepare report" });
 
 describe("report preparation recovery", () => {
+  it("offers regeneration when the server reports a stale current version", async () => {
+    const { api, user, mount } = await fixture();
+    const get = api.getReport.bind(api);
+    vi.spyOn(api, "getReport")
+      .mockRejectedValueOnce(new ApiError("REPORT_STALE", 409))
+      .mockImplementation(get);
+    mount();
+    await screen.findByText("Batch results changed. Prepare the current report.");
+    await user.click(await prepare());
+    await screen.findByRole("button", { name: "Preview report" });
+    await expect(api.getReport(context.batchId, "en")).resolves.toMatchObject({ version: 1, is_current: true });
+  });
+
   it("unlocks only after a fresh missing response and never auto-replays", async () => {
     const { api, user, mount } = await fixture();
     const read = vi.spyOn(api, "getReport");

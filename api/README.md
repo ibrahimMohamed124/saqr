@@ -17,7 +17,7 @@ uv run alembic upgrade head
 uv run fastapi dev app/main.py --host 127.0.0.1 --port 8000
 ```
 
-The default `DATABASE_URL` targets the PostgreSQL Compose service. PostgreSQL is required; SQLite is not a supported fallback. The application and Alembic read `DATABASE_URL` through the same Settings model.
+The default `DATABASE_URL` targets the PostgreSQL Compose service at `localhost:5433` (host port 5433 maps to container port 5432). PostgreSQL is required; SQLite is not a supported fallback. The application and Alembic read `DATABASE_URL` through the same Settings model.
 
 ## Private invoice uploads
 
@@ -29,6 +29,42 @@ Supporting R3 records use the separate `POST /api/v1/invoices/{invoice_id}/check
 
 This demo API does not yet provide authentication or tenant isolation. A private filesystem path and private API route are not an authorization boundary; use synthetic data only until those controls are designed and implemented. General upload idempotency semantics also remain open; uploads do not currently implement an idempotency key.
 
+## Processing, recovery and demo batch (I.05)
+
+`POST /api/v1/batches/{batch_id}/invoices` now creates a queued `ProcessingAttempt` for every accepted invoice and dispatches in-process background work. Each worker owns its database sessions, records heartbeat/terminal state, runs source reliability and deterministic R1–R4 rules, and persists findings plus batch-level VAT-at-risk totals only while its attempt is still current. `POST /api/v1/invoices/{invoice_id}/retry` accepts only failed invoices with a retryable processing error, preserves the invoice ID and creates a linked attempt. Stale RUNNING attempts are marked retryable; a database-backed lifespan dispatcher redispatches current QUEUED attempts older than `PROCESSING_QUEUE_GRACE_SECONDS` (default 30 seconds) after a restart or lost in-process task. Late output from superseded attempts is discarded.
+
+Attaching a CheckRecord commits the supporting document and queues a replacement processing attempt in the same database transaction. The previous attempt is superseded, so R3 is evaluated against the new persisted document-kind snapshot even when the first worker had already started or completed. The post-extraction R4 candidate read, evaluation and persistence are serialized with a lock on the owning Client row; provider/OCR calls stay outside that transaction.
+
+`POST /api/v1/batches/{batch_id}/demo` seeds eight synthetic PNG invoices from `data/demo/manifest-v1.json`. It uses the same page storage, attempt lifecycle, reliability gate and rule/persistence path. Repeating the same seed returns HTTP 200 and the existing invoice IDs; a non-empty or different-seed batch returns HTTP 409. The synthetic adapters are demo-only and never selected for real uploads.
+
+Real invoice processing requires `LLM_PROVIDER=openai` (with `LLM_API_KEY`) **or** `LLM_PROVIDER=openai_compatible` (with `LLM_BASE_URL`; `LLM_API_KEY` optional), a `LLM_MODEL`, `OCR_ENGINE=tesseract` and installed Tesseract language data. The example's `LLM_PROVIDER=mock` deliberately fails closed for real invoices with `PROVIDER_UNAVAILABLE`; it is not a silent mock-extraction fallback. Processing budgets and heartbeat/stale thresholds are configurable through the `PROCESSING_*` settings in `.env.example`.
+
+### Self-hosted open-weight (Hugging Face) model
+
+OpenAI is optional. Download open weights from Hugging Face and serve them with any OpenAI-compatible server (for example vLLM: `vllm serve <model-id> --port 8000`, or TGI/Ollama/llama.cpp), then set in `api/.env`:
+
+```
+LLM_PROVIDER=openai_compatible
+LLM_BASE_URL=http://127.0.0.1:8000/v1
+LLM_MODEL=<model id exactly as the server reports it>
+```
+
+Downloading weights and hosting inference are separate concerns; hosted Hugging Face inference is not assumed free. Extraction needs a vision-capable model; the Investigator needs one that honours JSON-schema output. The transport sends `response_format: json_schema`, `max_tokens`, `temperature: 0`, no streaming and no hidden retries. Replies are re-validated by the existing Pydantic schemas, and timeout, 429, 5xx, refusal, truncation and malformed bodies map to stable error codes without echoing provider output. `GET /api/v1/health/llm` returns a secret-free configuration summary (no key, host or model ID) and makes no outbound call.
+
+### Investigator runtime
+
+Set `INVESTIGATOR_ENABLED=true` with a fully configured provider to enable it. The worker (`process_invoice_attempt`, used by every dispatcher including the queued redispatcher) then resolves `ConfiguredInvestigatorRuntime` from settings, never for the synthetic demo. It runs only after the attempt SUCCEEDED and the invoice is READY, only for OPEN findings of that exact attempt, revalidates client/batch/invoice/finding/attempt/ruleset scope from the database, builds facts only from persisted rule evidence, uses a fresh bounded `ExecutionBudget` per run, and shares the `INVESTIGATOR_MAX_CONCURRENCY` cap across runtime instances and tasks in one API process. This is a process-local cap, not a distributed quota. Retries are limited to transient timeout/unavailable failures (`INVESTIGATOR_MAX_RETRIES`). Results still pass `investigate_checked` and `persist_checked_investigation`. When disabled or unconfigured, findings stay OPEN with no AgentRun. Real EvidenceSource backends are not implemented: every lookup returns `unavailable` and no facts are invented. Authentication and tenant authorization are also absent, so neither provider execution nor report data is production-ready. TRN gaps map to `uncertain` because the rule does not confirm source absence.
+
+### Purchase-order matching
+
+`app/services/po_matching.py` is a tested deterministic library (EXACT/PARTIAL/MISMATCH/MISSING_PO/AMBIGUOUS/MANUAL_REVIEW, configurable inclusive tolerances). It is **not wired** into the worker: the repository has no PO record source, ingestion API or approved policy. See `docs/i06-report-versioning-and-investigator-persistence.md` for the open decisions.
+
+FastAPI `BackgroundTasks` remains an in-process MVP dispatch mechanism, not a durable broker. The lifespan dispatcher recovers stale persisted QUEUED rows while the API is running and resumes them after restart, but production should move dispatch to a durable external queue/worker for stronger availability. The persisted batch VAT-at-risk fields are exposed through `GET /api/v1/batches/{batch_id}`. Report generation and attempt-scoped report history are provided by the I.06 report API.
+
+## End-to-end pipeline test
+
+`tests/test_pipeline_e2e.py` runs the real worker (`process_invoice_attempt`) over the eight demo invoices, the real Investigator runtime with a deterministic mock provider (`tests/support/mock_llm.py`), and the real report endpoints. It redirects the worker's session factory to a disposable PostgreSQL schema that is dropped afterwards, so the configured database's own data is never touched. It is skipped, and reported as skipped, when PostgreSQL is unreachable. Run it alone with `uv run pytest tests/test_pipeline_e2e.py -rs`. `tests/test_contract_checks.py` verifies a single Alembic head and that the OpenAPI document exposes no storage keys or credentials.
+
 ## Checks
 
 ```bash
@@ -38,7 +74,7 @@ uv run mypy app
 uv run alembic check
 ```
 
-PostgreSQL persistence, private invoice uploads, canonical page retrieval and separate CheckRecord uploads are implemented. Deterministic VAT services, processing/recovery orchestration and report APIs remain tracked in I.04–I.06. The VAT YAML is a provisional engineering fixture, not an approved legal ruleset. See `docs/26-backend-execution-contract.md` and `docs/plans/PLAN.md`.
+PostgreSQL persistence, private uploads, the I.04 deterministic VAT/risk services and I.05 processing/retry/demo orchestration are present on the current integration branch. Run migrations before testing: `uv run alembic upgrade head`. R1–R4 YAML values are provisional engineering fixtures, not approved FTA/legal tax policy. Full-suite and PostgreSQL evidence is tracked in `docs/plans/tasks/I.04-deterministic-vat-rules.md` and `docs/plans/tasks/I.05-processing-recovery-and-demo.md`; the I.06 API/report/frontend integration is present on the current branch and awaits integration validation. See `docs/26-backend-execution-contract.md` and `docs/plans/PLAN.md`.
 
 ## Migrations
 

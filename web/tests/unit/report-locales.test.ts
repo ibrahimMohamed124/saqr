@@ -3,7 +3,7 @@ import { createMockApi } from "@/lib/api/mock";
 import { projectReport, sameReportScope } from "@/lib/client-report";
 
 describe("report locale scope", () => {
-  it("preserves group and invoice identity across EN and AR", async () => {
+  it("requires the same source snapshot identity across EN and AR", async () => {
     let now = 0;
     const api = createMockApi(() => now);
     const client = await api.createClient({ display_name: "Example client" });
@@ -13,10 +13,13 @@ describe("report locale scope", () => {
     const batch = await api.getBatch(id);
     const en = await api.generateReport(id, "en");
     const ar = await api.generateReport(id, "ar");
-    expect(projectReport(batch, client, ar, "ar").invoiceCount).toBe(2);
+    expect(projectReport(batch, client, ar, "ar").invoiceCount).toBe(0);
     expect(sameReportScope(en, ar)).toBe(true);
-    expect(sameReportScope(en, {...ar, supplier_notes: ar.supplier_notes.slice(1)})).toBe(false);
+    expect(en.version).toBe(ar.version);
+    expect(en.source_fingerprint).toBe(ar.source_fingerprint);
+    expect(sameReportScope(en, { ...ar, source_fingerprint: "f".repeat(64) })).toBe(false);
     expect(sameReportScope(en, {...ar, client_id: "other"})).toBe(false);
+    expect(sameReportScope(en, {...ar, version: ar.version + 1})).toBe(false);
     expect(() => projectReport(batch, client, ar, "en")).toThrow();
   });
 });
