@@ -1,132 +1,218 @@
 # Saqr
 
-**From invoice evidence to an actionable review.**
+<p align="center">
+  <strong>Evidence-first invoice review for UAE bookkeepers.</strong><br />
+  Turn invoice uploads into reviewable VAT flags, source-linked evidence, and clear client summaries.
+</p>
 
-Saqr is a mobile-first invoice review assistant for small UAE businesses and their finance teams. Instead of manually comparing every invoice field, a reviewer can capture or upload invoices, inspect review flags beside their source evidence, and prepare a clear client-facing follow-up.
+<p align="center">
+  <img src="docs/assets/saqr-product-overview.webp" alt="Saqr product introduction: mobile invoice review assistant with the Saqr falcon and example invoice checks" width="100%" />
+</p>
 
-Saqr combines vision extraction, independent OCR and deterministic checks. The AI explains verified findings; it does not decide tax compliance or silently repair amounts printed on an invoice.
+<p align="center">
+  <a href="https://github.com/ibrahimMohamed124/saqr/actions/workflows/ci.yml"><img src="https://github.com/ibrahimMohamed124/saqr/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12" />
+  <img src="https://img.shields.io/badge/Node.js-26-339933?logo=nodedotjs&logoColor=white" alt="Node.js 26" />
+  <img src="https://img.shields.io/badge/Database-PostgreSQL-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL" />
+  <img src="https://img.shields.io/badge/Status-Development%20prototype-orange" alt="Development prototype" />
+</p>
 
-> Development prototype. The VAT ruleset is a provisional engineering fixture, not an approved UAE tax/legal assessment. Use synthetic invoices only. Production authentication, tenant isolation and live report integration are release gates.
+> [!IMPORTANT]
+> **Saqr is a development prototype, not a production VAT-compliance service.** Its R1–R4 ruleset contains provisional engineering fixtures and has not been approved as UAE tax or legal policy. Use synthetic invoices only. Authentication and tenant isolation are not implemented.
 
-## Product workflow
+<p align="center">
+  <a href="#what-is-saqr">Overview</a> ·
+  <a href="#what-it-does">Capabilities</a> ·
+  <a href="#how-it-works">Architecture</a> ·
+  <a href="#getting-started">Setup</a> ·
+  <a href="#development-checks">Tests</a> ·
+  <a href="#documentation">Docs</a>
+</p>
 
-1. Select or create a client, or explore the explicitly synthetic demo batch.
-2. Capture an invoice or upload a photo/PDF (one file per invoice).
-3. Read processing progress and review batch results.
-4. Open a finding, inspect the canonical invoice page and confirmed evidence overlay.
-5. Review Saqr's explanation and prepare a client report.
-6. Review the handoff; the client decides whether to forward individual supplier notes. No automatic messages or supplier-directed sharing.
+## What is Saqr?
 
-The frontend implements this journey against a typed mock API. The live backend integration is in progress; a synthetic demo is not evidence of live OCR or tax detection.
+Small-business bookkeepers spend time checking invoice details, recalculating VAT, looking for missing supporting records, and spotting possible duplicates. Saqr is a mobile-first assistant that brings those review steps into one workflow.
 
-## Try the synthetic demo
+A user can capture or upload invoices, follow batch processing, inspect findings against the original invoice pages, and prepare a client-facing summary. Saqr combines vision-based document extraction, independent OCR, deterministic checks, and an optional bounded AI Investigator.
 
-Requires the Node version in [`.nvmrc`](.nvmrc). From the repository root:
+**The important boundary:** deterministic backend code owns rule outcomes and financial values. AI-generated explanations must be checked against persisted evidence. Saqr does not rewrite the values printed on an invoice, declare an invoice legally compliant, or send messages automatically.
 
-```bash
-cd web
-npm ci
-NEXT_PUBLIC_API_MODE=mock npm run dev
-```
+## What it does
 
-Open <http://localhost:3000>, select **Try demo batch**, then open **DEMO-003** for the VAT mismatch and its canonical-page highlight. Return to batch results, prepare a client report and inspect its preview. Synthetic browser state resets on reload. Real uploads in mock mode do not run real extraction.
+- **Capture invoices on mobile.** Use the camera or select image and PDF files. Each uploaded file represents one invoice; a multi-page PDF remains one invoice.
+- **Review batches.** Follow processing progress and open individual invoice details when a batch finishes.
+- **Keep findings tied to evidence.** Invoice pages are stored as canonical page images. Confirmed evidence can be highlighted on the matching page; uncertain geometry is omitted rather than guessed.
+- **Run deterministic VAT checks.** The configured R1–R4 rules cover required invoice details, VAT arithmetic, supporting check-record presence, and possible duplicate invoices.
+- **Offer an opt-in scan preview.** The live camera preview can send occasional frames to the development API for preliminary OCR/arithmetic hints. It is not a completed invoice audit and does not create persisted findings.
+- **Explain verified findings.** The Investigator runtime is bounded and finding-scoped. It is disabled by default and cannot change rule outcomes, invoice fields, or financial totals.
+- **Prepare client summaries.** The report API produces deterministic English and Arabic summaries from current, persisted batch facts. Report versions are tied to a source fingerprint so stale content can be rejected.
 
-For the current rehearsal script, acceptance checklist and release gates, see [Demo and release checklist](docs/28-demo-and-release-checklist.md).
+The current report implementation is deliberately conservative: supplier notes are withheld until the reporting policy is approved. Report events such as opening or copying a summary are local-action records, not proof that a message was delivered.
 
-## Architecture
+## How it works
 
 ```mermaid
 flowchart TD
-    UI["Next.js mobile UI"] --> API["FastAPI / typed API"]
-    API --> Upload["Private upload and canonical pages"]
-    Upload --> Vision["Vision model: structured source readings"]
-    Upload --> OCR["Tesseract: independent text and geometry"]
+    User["Bookkeeper"] --> Web["Next.js mobile web app"]
+    Web --> API["FastAPI API"]
+    API --> Upload["Private upload handling"]
+    Upload --> Pages["Canonical invoice pages"]
+    Pages --> Vision["Vision extraction"]
+    Pages --> OCR["Tesseract OCR + geometry"]
     Vision --> Gate{"Source reliability gate"}
     OCR --> Gate
-    Gate -->|Insufficient evidence| Review["Manual review"]
-    Gate -->|Supported inputs| Rules["Deterministic VAT checks"]
-    Rules --> Findings["Persisted review findings"]
-    Findings --> Agent["Bounded Investigator / scoped tools"]
-    Agent --> Guard["Semantic and number guards"]
-    Guard -->|Verified recommendation| Report["Client report and separate supplier notes"]
-    Guard -->|Unsupported| Review
-    Findings --> UI
-    Report --> UI
-    API --> DB[("PostgreSQL")]
-    UI --> Handoff["Explicit client handoff"]
+    Gate -->|Insufficient evidence| Manual["Manual review"]
+    Gate -->|Supported inputs| Rules["Deterministic R1–R4 checks"]
+    Rules --> Persist["PostgreSQL findings and processing state"]
+    Persist --> Investigator["Optional bounded Investigator"]
+    Investigator --> Guard["Evidence and number guards"]
+    Guard --> Persist
+    Persist --> Reports["Versioned EN / AR client summaries"]
+    Reports --> Web
 ```
 
-This is the intended integrated architecture, not a claim that every arrow is live on main. See [system architecture](docs/01-system-architecture.md), [processing lifecycle](docs/02-invoice-processing.md) and [agent trust boundaries](docs/05-agent-and-trust-guardrails.md).
+This is a high-level view of the repository's processing boundaries. The Investigator is opt-in and disabled in the example configuration; external evidence-source adapters and final supplier-note policy are not complete.
 
-### Engineering principles
+## Implementation status
 
-- **Source fidelity:** preserve printed values even when arithmetic disagrees; corroborate financial inputs against independent OCR.
-- **Evidence-grounded review:** canonical page geometry links confirmed fields to findings. Uncertain coordinates are omitted rather than guessed.
-- **Deterministic financial outcomes:** integer-fils arithmetic and versioned rules own findings and risk. The Investigator has read-only, finding-scoped tools, finite execution budgets and guarded EN/AR recommendations.
-- **Fail closed:** unsupported inputs, failed model calls or insufficient evidence produce explicit review/fallback states; no silent live-to-mock substitution.
-- **Human-controlled communication:** client summary and supplier notes stay separate. Sharing is never an automatic send; live handoff remains blocked until approved.
-
-## Implementation and validation status
-
-Snapshot: 6 December 2026; canonical main `08f65b2`. Open PRs are review candidates, not shipped features.
-
-| Area | Current evidence / remaining work |
+| Area | Current state |
 |---|---|
-| Mobile capture, image/PDF staging, batch progress, invoice detail, Saqr character, report preview | Implemented frontend; synthetic UI regression tests; live and physical-device acceptance still needed |
-| PostgreSQL, Alembic, private uploads and canonical pages | Implemented backend foundations; integration/migration CI; authentication/tenant isolation not established |
-| Vision extraction, independent OCR, reliability, Investigator and shared budget | Standalone modules implemented; worker and persistence integration pending |
-| VAT rules, processing/recovery | Ibrahim's I.04/I.05 work in feature branch; not yet on canonical main at this snapshot |
-| Voice/highlight and synthetic WhatsApp composer | Upstream review [#19](https://github.com/ibrahimMohamed124/saqr/pull/19), [#20](https://github.com/ibrahimMohamed124/saqr/pull/20); physical-device tests outstanding |
-| Golden OCR smoke and expanded OCR evidence | Upstream review [#21](https://github.com/ibrahimMohamed124/saqr/pull/21), [#22](https://github.com/ibrahimMohamed124/saqr/pull/22); merge OCR first and rerun golden CI |
-| Evaluation dataset/harness and Investigator bridge | Fork review [#64](https://github.com/Roxyh-code/saqr/pull/64), [#65](https://github.com/Roxyh-code/saqr/pull/65); independent CI green; actual evaluation and worker wiring pending |
-| Formal live API, reports, sharing and deployment | I.06 and release acceptance pending; no public production deployment claimed |
-
-### Evaluation
-
-The existing A.06 synthetic smoke was run locally with actual OpenAI and Tesseract: the two arithmetic samples reportedly retained their printed VAT (AED 7.50 and AED 7.00) against expected AED 7.50, with confirmed VAT geometry. These are user-reported local results, not end-to-end compliance evidence. The smoke invoices omit required details, so a successful arithmetic check does not establish a clean invoice.
-
-The proposed 11-case dataset in fork #64 adds complete invoices, isolated arithmetic errors, missing TRN, duplicates, record context, obscured inputs, varied layout, bilingual and multi-page cases. It separates OCR-oracle, live AI extraction and observed application findings. No new accuracy, latency, cost or finding precision/recall values have been measured for that dataset.
-
-Independent candidate CI: [evaluation #64](https://github.com/Roxyh-code/saqr/actions/runs/47602483650), [Investigator bridge #65](https://github.com/Roxyh-code/saqr/actions/runs/47602443857). Both passed Backend, Frontend and mobile Chromium/WebKit jobs. These runs do not certify physical devices or production integration.
+| Mobile web UI, client setup, camera capture, image/PDF selection, batch and invoice views | Implemented in the frontend; physical-device acceptance is still required |
+| Live scan preview | Experimental, explicit opt-in, development/test-oriented OCR hint only |
+| PostgreSQL models, migrations, private file storage and canonical pages | Backend implementation present; data APIs are not tenant-authorized |
+| Processing attempts, retry/recovery path and eight-invoice synthetic demo batch | Backend MVP implementation present; dispatch still uses in-process FastAPI background tasks |
+| R1–R4 checks and risk aggregation | Implemented as provisional, versioned engineering fixtures; not an approved FTA ruleset |
+| Investigator runtime and guarded recommendations | Runtime and guards are present; disabled by default, with real evidence-source integrations unavailable |
+| Client report API | Current-version, source-fingerprinted EN/AR summaries are implemented; supplier notes remain withheld and final policy/integration validation is pending |
+| Production authentication and tenant isolation | Not implemented; production data routes fail closed rather than exposing unauthenticated data |
 
 ## Technology stack
 
-| Layer | Technology |
+| Layer | Technologies |
 |---|---|
 | Frontend | Next.js, React, TypeScript, Tailwind CSS, Motion, TanStack Query |
-| Backend | Python 3.12, FastAPI, Pydantic, SQLAlchemy, Psycopg, Alembic, PostgreSQL |
-| AI / documents | OpenAI Responses adapter, Tesseract OCR, Pillow, pypdfium2; bounded custom Investigator |
+| Backend | Python 3.12, FastAPI, Pydantic, SQLAlchemy, Alembic |
+| Database | PostgreSQL 17 |
+| Document processing | Vision-model adapter, Tesseract OCR (<code>eng</code> + <code>ara</code>), Pillow, pypdfium2 |
+| AI runtime | OpenAI Responses and OpenAI-compatible provider adapters; bounded custom Investigator |
 | Quality | pytest, Ruff, mypy, Vitest, Playwright, ESLint, TypeScript, GitHub Actions |
-| Proposed release | HTTPS Next.js frontend, persistent FastAPI host, PostgreSQL, private document storage |
 
-Package manifests and lockfiles determine versions. Browser-local speech is the voice candidate; external TTS is deferred.
+Exact dependency versions are defined by the lockfiles and package manifests.
 
-## Local backend development
+## Getting started
 
-From the repository root:
+### Prerequisites
 
-```bash
-docker compose up -d db
-cd api
-# Copy only if no local .env already exists.
-cp .env.example .env
-uv sync --locked --group dev
-uv run alembic upgrade head
-uv run fastapi dev app/main.py --host 127.0.0.1 --port 8000
-```
+- Git
+- Node.js **26** (see the repository <code>.nvmrc</code>)
+- Python **3.12** and <a href="https://docs.astral.sh/uv/">uv</a>
+- Docker Engine with Docker Compose
+- Tesseract with English and Arabic language data for OCR-backed processing
 
-API: <http://127.0.0.1:8000/docs> · Health: <http://127.0.0.1:8000/api/v1/health>.
+### 1. Run the frontend demo
 
-Frontend live mode requires `NEXT_PUBLIC_API_MODE=live` and `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000/api/v1`. Do not expect the full live journey until the formal backend contracts are merged. Never expose keys in `NEXT_PUBLIC_*` variables. Use only synthetic documents in current development. See [API setup](api/README.md) and [web setup](web/README.md).
+The fastest way to explore the UI is its explicit synthetic mock mode:
 
-## Repository and quality checks
+    cd web
+    npm ci
+    cp .env.local.example .env.local
 
-- `api/`: processing, rules, investigator, database and tests.
-- `web/`: responsive interface, API client and browser tests.
-- `docs/`: maintained architecture, product requirements, task plans, and release guidance.
-- `AGENTS.md`: collaboration and agent development protocol.
+Set the following in <code>web/.env.local</code>:
 
-From `api/`: `uv run ruff check .`, `uv run mypy app`, `uv run pytest`.
-From `web/`: `npm test`, `npm run lint`, `npm run build`, `npx tsc --noEmit`, `npm run test:e2e` (install Playwright browsers first).
+    NEXT_PUBLIC_API_MODE=mock
 
-See [documentation map](docs/README.md), [task index](docs/plans/PLAN.md) and [deployment runbook](docs/15-deployment-runbook.md).
+Then start the app:
+
+    npm run dev
+
+Open <a href="http://localhost:3000">http://localhost:3000</a> and choose **Try demo batch**.
+
+Mock mode is for interface development only. Its data is synthetic, browser state resets on reload, and uploaded files do not run real OCR or extraction.
+
+### 2. Run PostgreSQL and the API
+
+Return to the repository root and start the local database:
+
+    cd ..
+    docker compose up -d db
+
+Then configure and start the API from <code>api/</code>:
+
+    cd api
+    cp .env.example .env
+    uv sync --locked --group dev
+    uv run alembic upgrade head
+    uv run fastapi dev app/main.py --host 127.0.0.1 --port 8000
+
+The Compose configuration exposes PostgreSQL on <code>localhost:5433</code>. The API reads its environment and relative storage paths from the <code>api/</code> working directory.
+
+- API documentation: <a href="http://127.0.0.1:8000/docs">http://127.0.0.1:8000/docs</a>
+- Health check: <a href="http://127.0.0.1:8000/api/v1/health">http://127.0.0.1:8000/api/v1/health</a>
+
+### 3. Connect the frontend to the local API
+
+In <code>web/.env.local</code>, use:
+
+    NEXT_PUBLIC_API_MODE=live
+    NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000/api/v1
+
+Start the frontend from <code>web/</code> with <code>npm run dev</code>.
+
+The example backend configuration uses <code>LLM_PROVIDER=mock</code>, which intentionally fails closed for real invoice processing. A configured vision-capable provider and working Tesseract installation are required to exercise non-demo processing. Keep provider credentials in <code>api/.env</code> only—never in <code>NEXT_PUBLIC_*</code> variables.
+
+**Use synthetic test documents only.** Local API data routes are not protected by authentication or tenant isolation.
+
+## Development checks
+
+Run API checks from <code>api/</code>:
+
+    uv run pytest -q -rs
+    uv run ruff check .
+    uv run mypy app
+    uv run alembic check
+
+Run frontend checks from <code>web/</code>:
+
+    npm test
+    npm run lint
+    npm run build
+    npx tsc --noEmit
+    npx playwright install chromium webkit
+    npm run test:e2e
+
+The browser suite uses Playwright. Camera behaviour, speech output, and responsive layouts still require a real-device rehearsal; browser viewport emulation is not physical-device certification.
+
+## Security and production limitations
+
+Saqr is not ready for customer or production data.
+
+- **No authentication or tenant authorization:** the current API does not isolate one business's records from another. With <code>APP_ENV=production</code>, data routes return <code>503 AUTHORIZATION_NOT_CONFIGURED</code>; this is a fail-closed deployment guard, not an authentication implementation.
+- **Synthetic data only:** do not upload real invoices, customer records, tax identifiers, contact details, or other confidential business documents.
+- **Provisional VAT rules:** R1–R4 thresholds, matching weights, and examples are engineering fixtures. They require review against authoritative FTA material, effective dates, exceptions, and approved product/legal policy.
+- **AI remains advisory:** the Investigator is disabled by default, its external evidence lookups are not available, and all generated text must remain grounded in server-owned facts.
+- **No automatic communications:** reports are prepared for the client's finance contact. Saqr does not send messages, and supplier notes are not currently generated.
+- **Operational limits:** invoice work uses in-process FastAPI background tasks. A durable external queue/worker, retention policy, production storage controls, and deployment sign-off remain release work.
+
+Do not disable the production authorization guard to make a deployment appear functional.
+
+## Documentation
+
+The maintained product and engineering references live in <a href="docs/README.md">docs/</a>.
+
+- [Documentation map](docs/README.md) — source of truth, document index and task routing.
+- [System architecture](docs/01-system-architecture.md) — service boundaries and integrations.
+- [Invoice processing](docs/02-invoice-processing.md) — capture, extraction, reliability and processing lifecycle.
+- [Backend and VAT rules](docs/04-backend-and-vat-rules.md) — deterministic checks and financial calculations.
+- [Agent trust guardrails](docs/05-agent-and-trust-guardrails.md) — Investigator scope, evidence and output validation.
+- [Data model and API](docs/06-data-model-and-api.md) — persistence and API contracts.
+- [Backend execution contract](docs/26-backend-execution-contract.md) — upload, rules, processing and report contracts.
+- [Demo and release checklist](docs/28-demo-and-release-checklist.md) — rehearsal and production gates.
+- [Contribution guide](CONTRIBUTING.md) and [agent instructions](AGENTS.md).
+
+## Contributing
+
+Contributions should be focused and reviewable. Read <a href="CONTRIBUTING.md">CONTRIBUTING.md</a> and the relevant document in <code>docs/</code> before changing a subsystem. Keep VAT decisions deterministic, add tests for behaviour changes, and never commit secrets or real invoice data.
+
+## License
+
+No <code>LICENSE</code> file is currently included in this repository. An explicit open-source license has not yet been selected.
