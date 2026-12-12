@@ -21,11 +21,10 @@ export async function installCameraFixture(page: Page, mode: "live" | "denied" |
           if (mode === "denied") throw new DOMException("Permission denied", "NotAllowedError");
           const canvas = document.createElement("canvas");
           canvas.width = 640; canvas.height = 480;
-          // Keep the synthetic source composited at its native frame size in WebKit.
-          // It is fixed, nearly transparent, and ignores pointer events, so it cannot
-          // affect layout or interfere with scanner interactions.
+          // Keep a small backing canvas in the document for the deterministic video shim.
+          // It is transparent, fixed, and ignores pointer events.
           canvas.setAttribute("aria-hidden", "true");
-          canvas.style.cssText = "position:fixed;left:0;top:0;width:640px;height:480px;opacity:.01;pointer-events:none;z-index:2147483647";
+          canvas.style.cssText = "position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:.01;pointer-events:none";
           document.body.append(canvas);
           const context = canvas.getContext("2d");
           if (!context) { canvas.remove(); throw new Error("Synthetic canvas unavailable"); }
@@ -39,6 +38,61 @@ export async function installCameraFixture(page: Page, mode: "live" | "denied" |
           paint();
           let stream: MediaStream;
           try { stream = canvas.captureStream(15); } catch (error) { canvas.remove(); throw error; }
+
+          // WebKit's canvas-captured stream can expose a live track without
+          // consistently decoding video frames in headless CI. Keep the real
+          // MediaStreamTrack for lifecycle coverage, but make the synthetic
+          // HTMLVideoElement present the known canvas frame deterministically.
+          const nativeReadyState = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "readyState")?.get;
+          const nativePaused = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "paused")?.get;
+          const nativeVideoWidth = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, "videoWidth")?.get;
+          const nativeVideoHeight = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, "videoHeight")?.get;
+          const nativePlay = HTMLMediaElement.prototype.play;
+          Object.defineProperty(HTMLMediaElement.prototype, "readyState", {
+            configurable: true,
+            get(this: HTMLMediaElement) {
+              if (this instanceof HTMLVideoElement && this.srcObject === stream) return HTMLMediaElement.HAVE_CURRENT_DATA;
+              return nativeReadyState?.call(this) ?? HTMLMediaElement.HAVE_NOTHING;
+            },
+          });
+          Object.defineProperty(HTMLMediaElement.prototype, "paused", {
+            configurable: true,
+            get(this: HTMLMediaElement) {
+              if (this instanceof HTMLVideoElement && this.srcObject === stream) return false;
+              return nativePaused?.call(this) ?? true;
+            },
+          });
+          Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", {
+            configurable: true,
+            get(this: HTMLVideoElement) {
+              if (this.srcObject === stream) return canvas.width;
+              return nativeVideoWidth?.call(this) ?? 0;
+            },
+          });
+          Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", {
+            configurable: true,
+            get(this: HTMLVideoElement) {
+              if (this.srcObject === stream) return canvas.height;
+              return nativeVideoHeight?.call(this) ?? 0;
+            },
+          });
+          HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+            if (this instanceof HTMLVideoElement && this.srcObject === stream) return Promise.resolve();
+            return nativePlay.call(this);
+          };
+          const nativeDrawImage = CanvasRenderingContext2D.prototype.drawImage;
+          CanvasRenderingContext2D.prototype.drawImage = function (
+            this: CanvasRenderingContext2D,
+            image: CanvasImageSource,
+            ...args: number[]
+          ) {
+            const source = image instanceof HTMLVideoElement && image.srcObject === stream ? canvas : image;
+            if (args.length === 2) return nativeDrawImage.call(this, source, args[0], args[1]);
+            if (args.length === 4) return nativeDrawImage.call(this, source, args[0], args[1], args[2], args[3]);
+            if (args.length === 8) return nativeDrawImage.call(this, source, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]);
+            throw new Error("Unexpected synthetic camera drawImage arguments");
+          } as typeof nativeDrawImage;
+
           const track = stream.getVideoTracks()[0];
           const stop = track.stop.bind(track);
           const timer = window.setInterval(() => {
