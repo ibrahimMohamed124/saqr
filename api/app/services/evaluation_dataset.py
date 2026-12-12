@@ -4,14 +4,15 @@ from dataclasses import dataclass
 from datetime import date
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, features
 
 from app.integrations.llm_provider import VisionPage
 from app.schemas.extraction import InvoiceExtraction, InvoiceLine, InvoiceParty
 
-DATASET_VERSION = "saqr-eval-v1"
-RULESET_VERSION = "demo-provisional-2026-12-03"
+DATASET_VERSION: Literal["saqr-eval-v1"] = "saqr-eval-v1"
+RULESET_VERSION: Literal["demo-provisional-2026-12-03"] = "demo-provisional-2026-12-03"
 FindingKey = tuple[str, str]
 R2 = "R2_VAT_ARITHMETIC"
 SIZE = (1500, 1040)
