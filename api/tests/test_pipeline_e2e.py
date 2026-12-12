@@ -204,6 +204,10 @@ def test_full_pipeline_investigator_and_bilingual_report(env: Env) -> None:
                 invoice.status is InvoiceStatus.READY
             )
             assert source_evidence["admitted_model_calls"] in (1, 2)
+            assert source_evidence["retry_outcome"] == processing_data["retry_outcome"]
+            assert source_evidence["retry_outcome"] in (
+                "not_needed_or_unsupported", "budget_exhausted", "completed", "failed",
+            )
             assert "raw_ocr_text" not in source_evidence
             assert "provider_response" not in source_evidence
             findings = list(
@@ -252,6 +256,10 @@ def test_full_pipeline_investigator_and_bilingual_report(env: Env) -> None:
     detail_response = client.get(f"/api/v1/invoices/{verified_invoice.id}")
     assert detail_response.status_code == 200
     detail_payload = detail_response.json()
+    public_source = detail_payload["source_evidence"]
+    assert public_source is not None
+    persisted_source = verified_invoice.extracted_data_json["processing"]["source_evidence"]
+    assert public_source["retry_outcome"] == persisted_source["retry_outcome"]
     public_run = next(
         row for row in detail_payload["investigations"]
         if row["finding_id"] == str(verified_run.finding_id)
