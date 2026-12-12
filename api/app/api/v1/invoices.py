@@ -9,7 +9,7 @@ from typing import Annotated, cast
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
@@ -31,6 +31,13 @@ from app.models.finding import InvoiceFinding
 from app.models.invoice import CheckRecord, Invoice, InvoicePage, ProcessingAttempt
 from app.schemas.finding import FindingEvidenceRead, FindingRead, InvoiceBoxRead
 from app.schemas.invoice import InvoiceDetailRead, InvoicePageRead, PageMime, SaqrMood, SaqrRead
+from app.schemas.investigation import (
+    InvestigationActionRead,
+    InvestigationRead,
+    InvestigationToolCallRead,
+    ToolNameRead,
+    ToolOutcomeRead,
+)
 from app.schemas.processing import InvoiceRetryReceipt
 from app.schemas.uploads import CheckRecordReceipt
 from app.services.private_storage import PrivateFileStorage
@@ -158,6 +165,133 @@ def _public_boxes(
     return result
 
 
+_INVESTIGATION_ACTIONS = {
+    "REQUEST_CORRECTED_INVOICE",
+    "REQUEST_MISSING_RECORD",
+    "REVIEW_POSSIBLE_DUPLICATE",
+    "VERIFY_SUPPLIER_DETAILS",
+    "MANUAL_REVIEW",
+    "NO_ACTION",
+}
+_INVESTIGATION_TOOLS = {
+    "supplier_lookup",
+    "similar_invoices",
+    "rule_source_lookup",
+    "vat_calculator",
+}
+_INVESTIGATION_OUTCOMES = {
+    "found",
+    "not_found",
+    "unavailable",
+    "rejected",
+    "timeout",
+    "failed",
+    "interrupted",
+}
+
+
+def _public_investigation(run: AgentRun) -> InvestigationRead | None:
+    """Project only a verified recommendation and redacted tool metadata.
+
+    Model prompts, generated candidates, fact IDs, tool arguments/results, and provider
+    payloads are intentionally never exposed through the invoice API.
+    """
+    verified_text = (
+        run.status is AgentRunStatus.SUCCEEDED
+        and run.recommendation_verified is True
+        and isinstance(run.action, str)
+        and run.action in _INVESTIGATION_ACTIONS
+        and isinstance(run.recommendation_en, str)
+        and bool(run.recommendation_en.strip())
+        and len(run.recommendation_en.strip()) <= 500
+        and isinstance(run.recommendation_ar, str)
+        and bool(run.recommendation_ar.strip())
+        and len(run.recommendation_ar.strip()) <= 500
+        and isinstance(run.guard_version, str)
+        and bool(run.guard_version.strip())
+        and len(run.guard_version.strip()) <= 80
+    )
+    if verified_text:
+        status = "VERIFIED"
+        action = cast(InvestigationActionRead, run.action)
+        recommendation_en = run.recommendation_en.strip()
+        recommendation_ar = run.recommendation_ar.strip()
+        guard_version = run.guard_version
+    elif run.status is AgentRunStatus.FAILED:
+        status = "FAILED"
+        action = None
+        recommendation_en = None
+        recommendation_ar = None
+        guard_version = None
+    else:
+        # A persisted candidate that did not pass every server guard is not public text.
+        status = "MANUAL_REVIEW"
+        action = None
+        recommendation_en = None
+        recommendation_ar = None
+        guard_version = None
+
+    tool_calls = []
+    for call in run.tool_calls[:5]:
+        tool_name = (
+            call.tool_name if call.tool_name in _INVESTIGATION_TOOLS else "unknown"
+        )
+        outcome = call.status if call.status in _INVESTIGATION_OUTCOMES else "unavailable"
+        tool_calls.append(
+            InvestigationToolCallRead(
+                tool=cast(ToolNameRead, tool_name),
+                outcome=cast(ToolOutcomeRead, outcome),
+                duration_ms=call.duration_ms if call.duration_ms is not None
+                and call.duration_ms >= 0 else None,
+            )
+        )
+
+    if run.finding_id is None:
+        return None
+    return InvestigationRead(
+        finding_id=run.finding_id,
+        status=status,
+        recommendation_verified=verified_text,
+        action=action,
+        recommendation_en=recommendation_en,
+        recommendation_ar=recommendation_ar,
+        guard_version=guard_version,
+        tool_calls=tool_calls,
+    )
+
+
+def _public_investigations(
+    session: Session,
+    invoice_id: uuid.UUID,
+    current_attempt_id: uuid.UUID | None,
+) -> list[InvestigationRead]:
+    """Return audit results for this invoice's current attempt only."""
+    if current_attempt_id is None:
+        return []
+    runs = session.scalars(
+        select(AgentRun)
+        .join(
+            InvoiceFinding,
+            (InvoiceFinding.id == AgentRun.finding_id)
+            & (InvoiceFinding.invoice_id == AgentRun.invoice_id)
+            & (InvoiceFinding.attempt_id == AgentRun.attempt_id),
+        )
+        .options(selectinload(AgentRun.tool_calls))
+        .where(
+            AgentRun.invoice_id == invoice_id,
+            AgentRun.attempt_id == current_attempt_id,
+            InvoiceFinding.invoice_id == invoice_id,
+        )
+        .order_by(AgentRun.created_at.asc(), AgentRun.finding_id.asc())
+    )
+    results = []
+    for run in runs:
+        public = _public_investigation(run)
+        if public is not None:
+            results.append(public)
+    return results
+
+
 def _public_saqr(
     session: Session,
     invoice_id: uuid.UUID,
@@ -263,6 +397,9 @@ def get_invoice_detail(
         status=invoice.status,
         extraction=_public_candidate(invoice),
         findings=findings,
+        investigations=_public_investigations(
+            session, invoice_id, invoice.current_attempt_id
+        ),
         saqr=_public_saqr(session, invoice_id, invoice.current_attempt_id),
     )
 
