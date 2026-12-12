@@ -1,6 +1,6 @@
 # 28 — Demo and release checklist
 
-Preparation snapshot, 6 December 2026. This is a rehearsal and release evidence record, not a replacement for architecture (01), trust rules (05), deployment (15), API contract (26), or task plans. Update against the final release SHA.
+Preparation snapshot, updated 12 December 2026. This is a rehearsal and release evidence record, not a replacement for architecture (01), trust rules (05), deployment (15), API contract (26), or task plans. Reconfirm every item against the exact release SHA.
 
 ## Choose the demo mode
 
@@ -39,7 +39,7 @@ Use the existing [runbook](15-deployment-runbook.md). Proposed split: Vercel fro
 
 ## Evaluation evidence and screenshots
 
-Never present oracle accuracy as model accuracy, or unit-test pass rate as business-detection precision. Retain dataset/ruleset/prompt/model versions, case count, failed/missing/abstained cases, mode, exact metric denominators, latency and usage where known. The new #64 dataset has not yet been run live; cost unknown. #65 tests a scripted-model integration boundary, not actual worker persistence or live model quality.
+Never present oracle accuracy as model accuracy, or unit-test pass rate as business-detection precision. Retain dataset/ruleset/prompt/model versions, case count, failed/missing/abstained cases, mode, exact metric denominators, latency and usage where known. The 11-case A.08–A.09 dataset has not yet been run against a live provider or scored from a complete actual-app upload. CI currently validates its deterministic fixtures and unit-level scoring; an OCR/reliability smoke with a labelled oracle is being added separately and must not be reported as AI extraction accuracy. Cost remains unknown. The deterministic mock pipeline test validates worker persistence and report integration, not live model quality.
 
 Capture after final integration:
 - Welcome / scanner: original design assets, no redesign.
@@ -53,7 +53,7 @@ Do not invent screenshots or replace existing art. No public URL, metrics, or vo
 
 | Item | Evidence required | Current status |
 |---|---|---|
-| Final commit and CI | Exact SHA, links to all jobs | Pending merged release |
+| Final commit and CI | Exact SHA, links to all jobs | Current integration baseline: `1654cf1b3c354ade62c1ac5a8d0bc5ec7d431a71`; canonical CI [#49006738791](https://github.com/ibrahimMohamed124/saqr/actions/runs/49006738791) and CodeQL [#49006738808](https://github.com/ibrahimMohamed124/saqr/actions/runs/49006738808) passed. This is not production sign-off. |
 | Physical camera / speech | Device/browser, EN/AR audible tests | Pending |
 | WhatsApp rehearsal | Test-only destination/confirmation, no send | Pending |
 | Live end-to-end and auth | Actual synthetic workflow and isolation tests | Pending |
@@ -61,4 +61,4 @@ Do not invent screenshots or replace existing art. No public URL, metrics, or vo
 | Public URL | Verified deployed mode and smoke | Pending |
 | Screenshots/submission | Actual files and official deadline/requirements | Pending |
 
-Keep #61/#62 as validation branches only; do not merge them wholesale. Final integration and release approval remain human-owned.
+Keep #61/#62 as validation branches only; do not merge them wholesale. PR #35 is merged, but it has no submitted independent human review. Retrospective cross-owner review of the shared camera/upload path and repository branch-protection rules remain open. Final integration and release approval remain human-owned.
