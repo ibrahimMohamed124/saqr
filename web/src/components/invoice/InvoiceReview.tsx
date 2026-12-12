@@ -16,7 +16,7 @@ import { SaqrCallout } from "@/components/saqr/SaqrCallout";
 import { invoiceMood } from "@/lib/saqr-mood";
 import { getBrowserApi } from "@/lib/api";
 import { invoiceQuery, isTerminal } from "@/lib/api/queries";
-import type { Finding, InvoiceDetail } from "@/lib/api/contracts";
+import type { Finding, InvoiceDetail, InvoiceInvestigation, InvestigationToolName } from "@/lib/api/contracts";
 import { findingPage } from "@/lib/invoice-review";
 import { invoiceNarration } from "@/lib/saqr-narration";
 import { ApiError } from "@/lib/api/http";
@@ -30,7 +30,75 @@ const ruleTitles: Record<string, string> = {
   R4_POSSIBLE_DUPLICATE: "Possible duplicate",
 };
 
-function FindingCard({ finding, index, locate, canLocate }: { finding: Finding; index: number; locate: () => void; canLocate: boolean }) {
+const investigationToolLabels: Record<InvestigationToolName, string> = {
+  supplier_lookup: "Supplier lookup",
+  similar_invoices: "Similar invoices",
+  rule_source_lookup: "Rule source lookup",
+  vat_calculator: "VAT calculator",
+  unknown: "Other tool",
+};
+
+function InvestigationAudit({ investigation }: { investigation: InvoiceInvestigation }) {
+  const toolOutcomeLabels = {
+    found: "Evidence found",
+    not_found: "No match",
+    unavailable: "Unavailable",
+    rejected: "Rejected by safety checks",
+    timeout: "Timed out",
+    failed: "Failed",
+    interrupted: "Interrupted",
+  } as const;
+  return (
+    <section className="grid gap-3 rounded-icon border border-divider p-3" aria-label="AI investigation audit trail">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-support font-bold">AI investigation</h4>
+        <StatusBadge
+          tone={investigation.status === "VERIFIED" ? "neutral" : "medium"}
+          label={investigation.status === "VERIFIED" ? "Recommendation verified" : investigation.status === "FAILED" ? "Investigation failed" : "Manual review"}
+        />
+      </div>
+      {investigation.status === "VERIFIED" && investigation.recommendation_verified ? (
+        <div className="grid gap-3">
+          <div className="grid gap-1">
+            <p className="text-label text-muted font-semibold">Verified recommendation</p>
+            <p className="text-support break-words">{investigation.recommendation_en}</p>
+          </div>
+          <div className="grid gap-1" lang="ar" dir="rtl">
+            <p className="text-label text-muted font-semibold">التوصية المتحقق منها</p>
+            <p className="text-support break-words">{investigation.recommendation_ar}</p>
+          </div>
+          {investigation.guard_version && (
+            <p className="text-label text-muted break-all">Semantic guard: {investigation.guard_version}</p>
+          )}
+        </div>
+      ) : (
+        <p className="text-support text-muted">
+          {investigation.status === "FAILED"
+            ? "The investigation could not be completed. No AI recommendation is being presented."
+            : "The recommendation did not pass verification. A human must review the source evidence."}
+        </p>
+      )}
+      {investigation.tool_calls.length > 0 && (
+        <div className="grid gap-2">
+          <h5 className="text-label font-semibold text-muted">Tool activity</h5>
+          <ul className="grid gap-2">
+            {investigation.tool_calls.map((call, index) => (
+              <li key={index} className="flex flex-wrap items-center justify-between gap-2 text-support">
+                <span>{investigationToolLabels[call.tool]}</span>
+                <span className="text-muted">
+                  {toolOutcomeLabels[call.outcome]}
+                  {call.duration_ms !== null ? ` · ${call.duration_ms} ms` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FindingCard({ finding, index, locate, canLocate, investigation }: { finding: Finding; index: number; locate: () => void; canLocate: boolean; investigation?: InvoiceInvestigation }) {
   return (
     <Card className="grid gap-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -43,6 +111,7 @@ function FindingCard({ finding, index, locate, canLocate }: { finding: Finding; 
       </dl>}
       {finding.source_ref && <p className="break-all text-label text-muted">Source: {finding.source_ref}</p>}
       {finding.ruleset_version && <p className="break-all text-label text-muted">Ruleset: {finding.ruleset_version}</p>}
+      {investigation && <InvestigationAudit investigation={investigation} />}
       {canLocate ? <Button variant="secondary" aria-label={`Locate finding ${index + 1}`} onClick={locate}>Locate on invoice</Button>
         : finding.status === "OPEN" && <p className="text-support text-muted">No confirmed location in the document.</p>}
     </Card>
@@ -107,7 +176,8 @@ function ReviewContent({ invoice }: { invoice: InvoiceDetail }) {
         {ready && invoice.findings.length ? invoice.findings.map((finding, index) => {
           const target = findingPage(finding);
           const canLocate = target !== null && !!invoice.pages?.some(page => page.page_index === target) && finding.field_key !== null;
-          return <FindingCard key={finding.id} finding={finding} index={index} canLocate={canLocate} locate={() => {
+          const investigation = invoice.investigations.find(item => item.finding_id === finding.id);
+          return <FindingCard key={finding.id} finding={finding} index={index} canLocate={canLocate} investigation={investigation} locate={() => {
             if (target !== null) { setPageIndex(target); setSelected(finding.id); viewer.current?.scrollIntoView({ block: "start", behavior: "auto" }); }
           }} />;
         }) : <Card><p className="text-support text-muted">{ready ? "No findings were returned for this invoice." : "Verified findings are not available."}</p></Card>}
