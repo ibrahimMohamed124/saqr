@@ -1,8 +1,8 @@
-"""Attempt-owned invoice processing, recovery and deterministic demo orchestration.
+"""Attempt-owned invoice processing, bounded dispatch and deterministic demo orchestration.
 
-FastAPI BackgroundTasks are an MVP execution mechanism, not a durable queue. Each worker
-receives only resource IDs, opens its own SQLAlchemy sessions for short DB transactions, and
-rechecks current-attempt ownership before it can persist any provider output.
+The lifespan dispatcher is an in-process, bounded MVP worker pool, not a durable external
+queue. Each worker receives only resource IDs, opens its own SQLAlchemy sessions for short DB
+transactions, and rechecks current-attempt ownership before persisting provider output.
 """
 
 from __future__ import annotations
@@ -53,6 +53,7 @@ from app.services.extraction import ExtractionResult, ExtractionService
 from app.services.extraction_reliability import (
     ReliabilityAssessment,
     ReliabilityBudget,
+    ReliableExtractionResult,
     RetryOutcome,
     read_reliably,
 )
@@ -76,6 +77,8 @@ from app.services.risk import (
 from app.services.rule_facts import project_rule_facts
 
 logger = logging.getLogger(__name__)
+_dispatcher_wakeup: asyncio.Event | None = None
+_dispatcher_loop: asyncio.AbstractEventLoop | None = None
 
 TERMINAL_INVOICE_STATUSES = frozenset({
     InvoiceStatus.READY,
@@ -433,6 +436,25 @@ def _box_payloads(boxes: tuple[FieldBox, ...], field_key: str) -> list[dict[str,
     return [asdict(box) for box in boxes if getattr(box, "field_key", None) == requested]
 
 
+def _assessment_payload(assessment: ReliabilityAssessment) -> dict[str, object]:
+    """Persist bounded OCR comparison metadata, never raw OCR words or provider text."""
+    return {
+        "policy_version": assessment.policy_version,
+        "r2_ready": assessment.r2_ready,
+        "fields": [
+            {
+                "field_key": item.field_key,
+                "status": item.status,
+                "confidence_pct": item.confidence_pct,
+                "explicit_aed": item.explicit_aed,
+                "box": asdict(item.box) if item.box is not None else None,
+            }
+            for item in assessment.fields
+        ],
+        "table_status": assessment.table.status,
+    }
+
+
 def _persist_success(
     *,
     invoice_id: UUID,
@@ -446,6 +468,7 @@ def _persist_success(
     subject: InvoiceIdentity,
     client_id: UUID,
     extraction_complete: bool,
+    reliability_result: ReliableExtractionResult | None = None,
 ) -> bool:
     with get_sessionmaker()() as session, session.begin():
         # Take the client lock before invoice/attempt locks, so waiting on another
@@ -510,6 +533,20 @@ def _persist_success(
                     for issue in assessment.issues
                 ],
                 "retry_outcome": retry_outcome,
+                "source_evidence": (
+                    {
+                        "policy_version": assessment.policy_version,
+                        "first_pass": _assessment_payload(
+                            reliability_result.first_assessment
+                        ),
+                        "final_pass": _assessment_payload(assessment),
+                        "ocr_error": reliability_result.ocr_error,
+                        "admitted_model_calls": reliability_result.admitted_calls,
+                        "retry_outcome": reliability_result.retry_outcome,
+                    }
+                    if reliability_result is not None
+                    else None
+                ),
                 "ruleset_version": ruleset.version,
                 "extraction_complete": extraction_complete,
                 "provider": extraction.metadata.provider,
@@ -841,6 +878,7 @@ async def process_invoice_attempt(
             extraction=reliability.extraction,
             assessment=reliability.assessment,
             retry_outcome=reliability.retry_outcome,
+            reliability_result=reliability,
             ruleset=ruleset,
             facts=facts,
             subject=subject,
@@ -886,43 +924,98 @@ async def process_invoice_attempt(
             pass
 
 
-def find_stale_queued_attempts(*, now: datetime | None = None) -> list[tuple[UUID, UUID]]:
-    """Return current QUEUED attempts old enough to have outlived their request task."""
+def find_stale_queued_attempts(
+    *, now: datetime | None = None, limit: int | None = None
+) -> list[tuple[UUID, UUID]]:
+    """Return current QUEUED attempts, bounded to the worker slots available."""
     settings = get_settings()
     instant = now or utcnow()
     cutoff = instant - timedelta(seconds=settings.processing_queue_grace_seconds)
-    with get_sessionmaker()() as session:
-        rows = session.execute(
-            select(ProcessingAttempt.invoice_id, ProcessingAttempt.id)
-            .join(Invoice, Invoice.id == ProcessingAttempt.invoice_id)
-            .where(
-                ProcessingAttempt.status == ProcessingAttemptStatus.QUEUED,
-                ProcessingAttempt.queued_at < cutoff,
-                Invoice.current_attempt_id == ProcessingAttempt.id,
-                Invoice.deleted_at.is_(None),
-            )
-            .order_by(ProcessingAttempt.queued_at, ProcessingAttempt.invoice_id)
+    statement = (
+        select(ProcessingAttempt.invoice_id, ProcessingAttempt.id)
+        .join(Invoice, Invoice.id == ProcessingAttempt.invoice_id)
+        .where(
+            ProcessingAttempt.status == ProcessingAttemptStatus.QUEUED,
+            ProcessingAttempt.queued_at < cutoff,
+            Invoice.current_attempt_id == ProcessingAttempt.id,
+            Invoice.deleted_at.is_(None),
         )
+        .order_by(ProcessingAttempt.queued_at, ProcessingAttempt.invoice_id)
+    )
+    if limit is not None:
+        if limit <= 0:
+            return []
+        statement = statement.limit(limit)
+    with get_sessionmaker()() as session:
+        rows = session.execute(statement)
         return [(invoice_id, attempt_id) for invoice_id, attempt_id in rows]
 
 
+async def _start_queued_attempts(
+    queued: list[tuple[UUID, UUID]],
+    in_flight: set[asyncio.Task[None]],
+    *,
+    max_concurrency: int,
+) -> int:
+    """Start at most the remaining worker slots; never create an unbounded task backlog."""
+    slots = max(0, max_concurrency - len(in_flight))
+    started = 0
+    for invoice_id, attempt_id in queued[:slots]:
+        task = asyncio.create_task(process_invoice_attempt(invoice_id, attempt_id))
+        in_flight.add(task)
+        task.add_done_callback(in_flight.discard)
+        started += 1
+    return started
+
+
+def notify_queued_attempts() -> None:
+    """Thread-safely wake the dispatcher after a request commits queued work."""
+    wakeup = _dispatcher_wakeup
+    loop = _dispatcher_loop
+    if wakeup is None or loop is None or loop.is_closed():
+        return
+    try:
+        loop.call_soon_threadsafe(wakeup.set)
+    except RuntimeError:
+        # Shutdown can close the loop after the closed check but before scheduling.
+        logger.debug("queued_attempt_dispatcher_wakeup_skipped reason=loop_closed")
+
+
 async def queued_attempt_dispatcher() -> None:
-    """Redispatch old QUEUED rows after restarts or a lost in-process BackgroundTask."""
+    """Recover and dispatch queued attempts through a small bounded in-process worker pool."""
+    global _dispatcher_loop, _dispatcher_wakeup
     in_flight: set[asyncio.Task[None]] = set()
+    wakeup = asyncio.Event()
+    _dispatcher_loop = asyncio.get_running_loop()
+    _dispatcher_wakeup = wakeup
     try:
         while True:
+            settings = get_settings()
+            slots = max(0, settings.processing_max_concurrency - len(in_flight))
             try:
-                queued = await asyncio.to_thread(recover_and_find_stale_attempts)
-                for invoice_id, attempt_id in queued:
-                    task = asyncio.create_task(process_invoice_attempt(invoice_id, attempt_id))
-                    in_flight.add(task)
-                    task.add_done_callback(in_flight.discard)
+                # Recovery runs even at capacity; the SELECT itself is limited to the free
+                # slots so a large backlog cannot become an equally large asyncio task set.
+                queued = await asyncio.to_thread(recover_and_find_stale_attempts, limit=slots)
+                await _start_queued_attempts(
+                    queued,
+                    in_flight,
+                    max_concurrency=settings.processing_max_concurrency,
+                )
             except Exception as exc:
                 logger.warning(
                     "queued_attempt_dispatch_failed error_type=%s", type(exc).__name__
                 )
-            await asyncio.sleep(10)
+            try:
+                await asyncio.wait_for(
+                    wakeup.wait(), timeout=settings.processing_dispatch_interval_seconds
+                )
+            except TimeoutError:
+                pass
+            finally:
+                wakeup.clear()
     finally:
+        _dispatcher_wakeup = None
+        _dispatcher_loop = None
         for task in in_flight:
             task.cancel()
         if in_flight:
@@ -983,11 +1076,13 @@ def recover_stale_attempts(*, invoice_id: UUID | None = None, now: datetime | No
     return recovered
 
 
-def recover_and_find_stale_attempts() -> list[tuple[UUID, UUID]]:
+def recover_and_find_stale_attempts(
+    *, limit: int | None = None
+) -> list[tuple[UUID, UUID]]:
     """Recover abandoned RUNNING work, then return old current QUEUED attempts.
 
     This runs on every dispatcher cycle so a restart does not leave stale attempts
-    permanently RUNNING when no new invoice request arrives.
+    permanently RUNNING. Only the number of attempts that fit available worker slots is read.
     """
     recover_stale_attempts()
-    return find_stale_queued_attempts()
+    return find_stale_queued_attempts(limit=limit)

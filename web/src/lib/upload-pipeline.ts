@@ -1,12 +1,21 @@
 import { MAX_BATCH_INVOICES, type SaqrApi, type UploadReceipt } from "./api/contracts";
+import { ApiError } from "./api/http";
 
 export const MAX_IMAGE_EDGE = 2400;
+export const MAX_UPLOAD_FILE_BYTES = 20 * 1024 * 1024;
+// Keep the sum of file bytes below the server's single-file body budget; multipart framing
+// is covered by the API's separately bounded per-part overhead allowance.
+export const MAX_UPLOAD_REQUEST_FILE_BYTES = MAX_UPLOAD_FILE_BYTES;
 const RASTER_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
 type UploadApi = Pick<SaqrApi, "getBatch" | "upload">;
 export type UploadPhase = "preparing" | "uploading";
 
 export class UploadFailure extends Error {
-  constructor(public readonly kind: "safe" | "uncertain", message: string) {
+  constructor(
+    public readonly kind: "safe" | "uncertain",
+    message: string,
+    public readonly acceptedFileCount = 0,
+  ) {
     super(message);
     this.name = "UploadFailure";
   }
@@ -88,6 +97,36 @@ function confirmReceipt(receipt: UploadReceipt, batchId: string, count: number) 
   }
 }
 
+function splitUploadRequests(files: readonly File[]): File[][] {
+  const groups: File[][] = [];
+  let current: File[] = [];
+  let currentBytes = 0;
+  for (const file of files) {
+    if (file.size > MAX_UPLOAD_FILE_BYTES) {
+      throw new UploadFailure("safe", "Each file must be 20 MiB or smaller.");
+    }
+    if (current.length && currentBytes + file.size > MAX_UPLOAD_REQUEST_FILE_BYTES) {
+      groups.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(file);
+    currentBytes += file.size;
+  }
+  if (current.length) groups.push(current);
+  return groups;
+}
+
+function isDefinitiveUploadRejection(error: unknown): boolean {
+  // An explicit client error means this request was rejected before persistence.
+  // Timeouts and server errors can happen after a write and must remain uncertain.
+  return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
+}
+
+function partialUploadMessage(accepted: number, total: number): string {
+  return `Uploaded ${accepted} of ${total} files. The remaining files were not accepted. Review the batch, then retry the remaining files.`;
+}
+
 export async function submitUpload(
   api: UploadApi,
   batchId: string,
@@ -95,7 +134,8 @@ export async function submitUpload(
   onPhase: (phase: UploadPhase) => void,
   signal?: AbortSignal,
 ): Promise<UploadReceipt> {
-  let writeStarted = false;
+  let acceptedFiles: UploadReceipt["invoices"] = [];
+  let requestInFlight = false;
   try {
     signal?.throwIfAborted();
     if (!files.length || files.length > MAX_BATCH_INVOICES) {
@@ -107,8 +147,11 @@ export async function submitUpload(
       signal?.throwIfAborted();
       prepared.push(await prepareUploadFile(file));
     }
+    const requests = splitUploadRequests(prepared);
     signal?.throwIfAborted();
-    // Re-read immediately before the write; the server must still enforce the atomic cap.
+
+    // Re-read immediately before the first write; the server remains authoritative for
+    // the atomic cap because another client may upload concurrently.
     const batch = await api.getBatch(batchId, signal);
     if (batch.id !== batchId || batch.progress.total !== batch.invoices.length) {
       throw new UploadFailure("safe", "Couldn’t verify the batch. Try again.");
@@ -116,17 +159,42 @@ export async function submitUpload(
     if (batch.progress.total + prepared.length > MAX_BATCH_INVOICES) {
       throw new UploadFailure("safe", "You can add up to 20 invoices per batch.");
     }
-    signal?.throwIfAborted();
+
     onPhase("uploading");
-    writeStarted = true;
-    const receipt = await api.upload(batchId, prepared, signal);
-    confirmReceipt(receipt, batchId, prepared.length);
-    return receipt;
+    for (const requestFiles of requests) {
+      signal?.throwIfAborted();
+      requestInFlight = true;
+      const receipt = await api.upload(batchId, requestFiles, signal);
+      confirmReceipt(receipt, batchId, requestFiles.length);
+      const existingIds = new Set(acceptedFiles.map(invoice => invoice.id));
+      if (receipt.invoices.some(invoice => existingIds.has(invoice.id))) {
+        throw new Error("Duplicate invoice ID across upload receipts");
+      }
+      acceptedFiles = [...acceptedFiles, ...receipt.invoices];
+      requestInFlight = false;
+    }
+
+    return { batch_id: batchId, accepted: acceptedFiles.length, invoices: acceptedFiles };
   } catch (error) {
-    if (writeStarted) {
-      throw new UploadFailure("uncertain", "Couldn’t confirm the upload. View the batch before adding more files.");
+    const acceptedCount = acceptedFiles.length;
+    if (requestInFlight && !isDefinitiveUploadRejection(error)) {
+      throw new UploadFailure(
+        "uncertain",
+        "Couldn’t confirm the latest upload. View the batch before retrying to avoid duplicates.",
+        acceptedCount,
+      );
+    }
+    if (acceptedCount > 0) {
+      throw new UploadFailure("safe", partialUploadMessage(acceptedCount, files.length), acceptedCount);
     }
     if (error instanceof UploadFailure) throw error;
+    if (isDefinitiveUploadRejection(error)) {
+      const status = (error as ApiError).status;
+      const message = status === 413
+        ? "The server rejected the upload because the request or a file is too large. Choose a smaller file."
+        : "The server rejected the upload. Check the selected files and try again.";
+      throw new UploadFailure("safe", message);
+    }
     throw new UploadFailure("safe", "Couldn’t prepare the batch. Try again.");
   }
 }
