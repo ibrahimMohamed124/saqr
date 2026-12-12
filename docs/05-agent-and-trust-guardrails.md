@@ -33,7 +33,7 @@ It does not decide whether the finding exists and cannot edit validated invoice 
 
 ## On-demand Context Retrieval
 
-Task B.01 — initial runtime implemented in `app/agent/investigator.py` and `app/agent/tools.py` (pending PR validation and worker integration). The worker supplies a preselected verified finding context; the loop uses compact scoped fact projections and bounded on-demand read-only interfaces. Concrete authenticated database/source/calculator adapters, token measurements and B.03/B.04 production integration remain open. See [runtime plan](plans/tasks/A.04-investigator-runtime.md).
+The bounded runtime and checked-recommendation persistence are wired into the processing worker for explicit non-demo opt-in. It rebuilds a finding-scoped context from the current persisted attempt and revalidates recommendations before persistence. This audit view exposes only verified EN/AR templates and redacted tool metadata. Default supplier, similar-invoice and legal-source lookups remain unavailable until trusted adapters are implemented; the persisted deterministic VAT evidence adapter is tracked separately in PR #40. The runtime remains disabled by default. Provider-cost measurement, tenant authorization and production acceptance remain open. See [runtime plan](plans/tasks/A.04-investigator-runtime.md).
 
 - Separate persistent application state and audit trace from model context. Construct a typed, finding-scoped initial context containing the task, relevant verified invoice fields, rule result, allowed fact references and necessary constraints. Do not send the full batch, raw OCR dump or unrelated investigation history by default.
 - Retrieve additional evidence only when needed through the existing typed read-only tools. The server binds client/batch scope and checks access; the model cannot expand it. Preserve the existing maximum of five tool calls per finding.
@@ -42,6 +42,13 @@ Task B.01 — initial runtime implemented in `app/agent/investigator.py` and `ap
 - Maintain the original ordered trace under the existing redaction policy independently of the model-facing context. Any numeric evidence admitted from tools must be server-verified and eligible under the existing number guard; retrieval must not bypass rule outcomes or reporting boundaries.
 
 Acceptance tests: inspect actual model requests using synthetic fixtures; ensure unrelated invoices/history and other-client records are absent; demonstrate a finding requiring an additional lookup, bounded results and explicit missing evidence; test oversized/untrusted tool output, scope violations and the five-call cap; verify the number guard and deterministic fallback still work. Record input token usage (actual where available, otherwise explicitly estimated) and compare against a full-context baseline on representative synthetic cases; do not claim an accuracy or cost improvement without measurements.
+
+
+## Independent source-evidence display
+
+The invoice detail API may expose a validated, current-attempt projection of the independent OCR/reliability gate. It contains allowlisted field keys, statuses, Tesseract line scores, optional exact-page geometry, table status, first/final pass summaries and bounded retry metadata. It never exposes OCR word text, raw TSV, source images, provider payloads, prompts or filesystem keys. A stale attempt, unknown policy/status, confidence mismatch or out-of-range page geometry suppresses the source-evidence projection.
+
+The Tesseract line score is a bounded OCR engine score, not a calibrated probability that the extracted value is correct. A corroborated source line means only that the independent OCR match agreed with the extraction under the configured provisional threshold. The state "not_observed" is not confirmed document absence, and an extraction gap is not proof that a required invoice detail is legally missing. The UI keeps source-evidence geometry visually distinct from deterministic finding overlays and requires an explicit locate action.
 
 ## Proposed fixed action enum
 
