@@ -13,9 +13,36 @@ export type Batch = { id: string; client_id?: string; status: BatchStatus; curre
 export const pageMimeTypes = ["image/png", "image/jpeg", "image/webp"] as const;
 export type PageMime = typeof pageMimeTypes[number];
 export type InvoicePage = { page_index: number; width_px: number; height_px: number; mime_type: PageMime };
-export type FieldBox = { field_key?: string; page: number; x: number; y: number; width: number; height: number };
+export type FieldBox = { field_key?: string; page: number; x: number; y: number; width: number; height: number; confidence?: number | null };
+export type SourceFieldKey = "invoice_number" | "invoice_date" | "supplier.name" | "buyer.name" | "supplier.address" | "buyer.address" | "supplier.trn" | "buyer.trn" | "subtotal_fils" | "total_vat_fils" | "grand_total_fils";
+export type SourceFieldStatus = "corroborated" | "missing" | "not_observed" | "conflict" | "ambiguous" | "low_confidence";
+export type SourceFieldEvidence = { field_key: SourceFieldKey; status: SourceFieldStatus; confidence_pct: number | null; explicit_aed: boolean; box: FieldBox | null };
+export type SourceEvidencePass = { policy_version: "r2-source-gate-v1"; r2_ready: boolean; fields: SourceFieldEvidence[]; table_status: "corroborated" | "unsupported" | "conflict" | "low_confidence" };
+export type SourceEvidence = {
+  policy_version: "r2-source-gate-v1";
+  first_pass: SourceEvidencePass;
+  final_pass: SourceEvidencePass;
+  ocr_error: "OCR_UNAVAILABLE" | "OCR_TIMEOUT" | "OCR_INVALID_OUTPUT" | null;
+  admitted_model_calls: 1 | 2;
+  retry_outcome: "not_needed_or_unsupported" | "budget_exhausted" | "completed" | "failed";
+};
 export type Finding = { id: string; rule_id: string; severity: "HIGH" | "MEDIUM"; status: "OPEN" | "ACCEPTED"; field_key: string | null; message: string; boxes: FieldBox[]; evidence?: { label: string; value: string }[]; source_ref?: string; ruleset_version?: string };
-export type InvoiceDetail = { id: string; batch_id?: string; invoice_number?: string | null; pages?: InvoicePage[]; status: InvoiceStatus; extraction: Record<string, unknown> | null; findings: Finding[]; saqr: { mood: "calm" | "thinking" | "suspicious" | "alarmed"; line: string; line_verified: true; finding_id?: string | null } | null };
+export type InvestigationToolName = "supplier_lookup" | "similar_invoices" | "rule_source_lookup" | "vat_calculator" | "unknown";
+export type InvestigationToolOutcome = "found" | "not_found" | "unavailable" | "rejected" | "timeout" | "failed" | "interrupted";
+export type InvestigationToolCall = { tool: InvestigationToolName; outcome: InvestigationToolOutcome; duration_ms: number | null };
+export type InvestigationStatus = "VERIFIED" | "MANUAL_REVIEW" | "FAILED";
+export type InvestigationAction = "REQUEST_CORRECTED_INVOICE" | "REQUEST_MISSING_RECORD" | "REVIEW_POSSIBLE_DUPLICATE" | "VERIFY_SUPPLIER_DETAILS" | "MANUAL_REVIEW" | "NO_ACTION";
+export type InvoiceInvestigation = {
+  finding_id: string;
+  status: InvestigationStatus;
+  recommendation_verified: boolean;
+  action: InvestigationAction | null;
+  recommendation_en: string | null;
+  recommendation_ar: string | null;
+  guard_version: string | null;
+  tool_calls: InvestigationToolCall[];
+};
+export type InvoiceDetail = { id: string; batch_id?: string; invoice_number?: string | null; pages?: InvoicePage[]; status: InvoiceStatus; extraction: Record<string, unknown> | null; findings: Finding[]; investigations: InvoiceInvestigation[]; source_evidence?: SourceEvidence | null; saqr: { mood: "calm" | "thinking" | "suspicious" | "alarmed"; line: string; line_verified: true; finding_id?: string | null } | null };
 export type UploadReceipt = { batch_id: string; accepted: number; invoices: { id: string; status: InvoiceStatus }[] };
 // Provisional server-owned follow-up presentation; agree live shape with backend owner.
 export type SupplierFollowUp = { supplier_name: string; invoice_ids: string[]; severity: "HIGH" | "MEDIUM"; issues: string[] };

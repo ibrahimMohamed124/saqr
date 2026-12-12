@@ -176,7 +176,24 @@ def test_bridge_runs_on_demand_tool_then_guard_with_shared_ledger(swap):
         assert result.report_authorized is False
         assert ledger.model_calls == 2 and ledger.tool_calls == 1
         assert result.snapshot.model_calls == 2 and result.snapshot.tool_calls == 1
-        assert "7.00" not in result.snapshot.model_dump_json()
+        snapshot_payload = result.snapshot.model_dump(mode="json")
+
+        def scalar_values(value):
+            if isinstance(value, dict):
+                for nested in value.values():
+                    yield from scalar_values(nested)
+            elif isinstance(value, (list, tuple)):
+                for nested in value:
+                    yield from scalar_values(nested)
+            else:
+                yield value
+
+        public_values = list(scalar_values(snapshot_payload))
+        assert "7.00" not in public_values
+        assert "7.50" not in public_values
+        assert 700 not in public_values
+        assert 750 not in public_values
+        assert all("value" not in event for event in snapshot_payload["events"])
         if not swap:
             assert "7.00" in result.recommendation.en and "7.50" in result.recommendation.en
             assert "7.00" in result.recommendation.ar and "7.50" in result.recommendation.ar

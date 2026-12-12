@@ -17,13 +17,33 @@ def test_production_mode_blocks_data_routes_until_authorization_exists(monkeypat
 
     monkeypatch.setattr(settings, "app_env", "production")
     with TestClient(app) as client:
-        denied = client.get("/api/v1/clients")
+        protected = [
+            client.get("/api/v1/clients"),
+            client.post(
+                "/api/v1/batches",
+                json={"client_id": "00000000-0000-0000-0000-000000000001"},
+            ),
+            client.get("/api/v1/batches/00000000-0000-0000-0000-000000000001"),
+            client.post("/api/v1/batches/00000000-0000-0000-0000-000000000001/demo"),
+            client.get("/api/v1/invoices/00000000-0000-0000-0000-000000000001"),
+            client.post("/api/v1/invoices/00000000-0000-0000-0000-000000000001/retry"),
+            client.post("/api/v1/invoices/00000000-0000-0000-0000-000000000001/check-records"),
+            client.get("/api/v1/invoices/00000000-0000-0000-0000-000000000001/pages/0"),
+            client.get("/api/v1/invoices/00000000-0000-0000-0000-000000000001/trace"),
+            client.post("/api/v1/findings/00000000-0000-0000-0000-000000000001/accept"),
+            client.get("/api/v1/batches/00000000-0000-0000-0000-000000000001/export.csv"),
+            client.get("/api/v1/batches/00000000-0000-0000-0000-000000000001/report"),
+            client.post("/api/v1/batches/00000000-0000-0000-0000-000000000001/report/generate"),
+            client.post("/api/v1/reports/00000000-0000-0000-0000-000000000001/events"),
+            client.post("/api/v1/scan-preview"),
+        ]
         health = client.get("/api/v1/health")
         llm_health = client.get("/api/v1/health/llm")
 
-    assert denied.status_code == 503
-    assert denied.json()["error"]["code"] == "AUTHORIZATION_NOT_CONFIGURED"
-    assert denied.json()["error"]["request_id"]
-    assert denied.headers["x-request-id"] == denied.json()["error"]["request_id"]
+    assert all(response.status_code == 503 for response in protected)
+    for denied in protected:
+        assert denied.json()["error"]["code"] == "AUTHORIZATION_NOT_CONFIGURED"
+        assert denied.json()["error"]["request_id"]
+        assert denied.headers["x-request-id"] == denied.json()["error"]["request_id"]
     assert health.status_code == 200
     assert llm_health.status_code == 200

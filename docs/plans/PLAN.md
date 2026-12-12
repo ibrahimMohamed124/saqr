@@ -1,10 +1,22 @@
-# Saqr — Master Development Plan v0.7
+# Saqr — Master Development Plan v0.8
 
-Updated 2026-12-03. Deadline: Dec 7 (confirm official time/timezone). Baseline inspected at `5d53d25` (client setup #44 merged in fork): CI and CodeQL passed for that commit; browser/physical-device and live API acceptance remain open. Fork and upstream may differ; check both before integration. Business backend remains scaffolded at the inspected baseline. Historical PR numbers refer to [Roxyh-code/saqr](https://github.com/Roxyh-code/saqr), not upstream. P0 = core, P1 = stretch, P2 = optional. One independently reviewable logical change per PR; no automatic merge. Current ownership is user-approved working allocation; confirm Ibrahim's acceptance and shared contracts.
+Historical schedule baseline: 2026-12-03. Current upstream reconciliation: 2026-12-12 against canonical `main` commit `1654cf1b3c354ade62c1ac5a8d0bc5ec7d431a71`. The original Dec 7, 2026 target date has passed; this plan does not record a submission outcome. The phase checklists below preserve the historical schedule and owner allocations; use the current-main reconciliation and task records below for actual backend status. Historical PR numbers may refer to [Roxyh-code/saqr](https://github.com/Roxyh-code/saqr), not upstream. P0 = core, P1 = stretch, P2 = optional. One independently reviewable logical change per PR; no automatic merge. Confirm shared contracts and owner approvals before changing cross-owner work.
 
 ## Tracking convention
 
 Use [task-plan template](tasks/TEMPLATE.md) and [execution workflow](../13-agentic-workflow.md). The historical phase checklists below retain stable IDs and merged evidence; the active work-package index links detailed plans and PRs. A missing task-plan link means not yet planned, not implemented. Status vocabulary: Pending, Planning, In Progress, Validating, In Review, Merged, Blocked. Reconcile actual PR/check state on resume and after merge; never mark a feature complete from a design-only PR.
+
+## Canonical upstream reconciliation — 2026-12-12
+
+Current source of truth: `ibrahimMohamed124/saqr:main` at `1654cf1b3c354ade62c1ac5a8d0bc5ec7d431a71`.
+
+- Backend work packages I.01–I.07 are implemented on canonical `main`. I.07's upload chunking and bounded in-process dispatcher changes were merged by [PR #35](https://github.com/ibrahimMohamed124/saqr/pull/35).
+- The merged SHA passed [CI run #49006738791](https://github.com/ibrahimMohamed124/saqr/actions/runs/49006738791): Backend (Python 3.12), Frontend (Node.js 26), mobile Chromium and mobile WebKit. [CodeQL run #49006738808](https://github.com/ibrahimMohamed124/saqr/actions/runs/49006738808) also passed.
+- Backend validation includes PostgreSQL migration checks and a disposable-schema pipeline integration test covering the real invoice worker, deterministic mock Investigator transport and report endpoints. It is not a real-provider quality benchmark, end-to-end browser upload test, or deployed production smoke.
+- Production remains blocked by missing authentication and tenant isolation, unapproved UAE VAT/FTA rules, unresolved report/SupplierNote policy and unavailable real Investigator evidence adapters. The 11-case synthetic evaluation harness has not produced a recorded live provider/OCR run or actual-app scoring report. Physical-device tests, actual voice/WhatsApp rehearsal and deployment/public URL evidence remain outstanding.
+- The backend worker pool is process-local and bounded; operate one API worker. A durable external queue is not implemented. Use synthetic invoices only; production data routes remain fail-closed.
+
+Rows marked Pending in the historical phase tables below are not automatically current-state declarations. Reconcile the owning task plan and current branch before restarting those tasks.
 
 | Work package / task IDs | Owner | Priority | Status at this planning snapshot | Task plan | PR |
 |---|---|---|---|---|---|
@@ -26,7 +38,7 @@ Use [task-plan template](tasks/TEMPLATE.md) and [execution workflow](../13-agent
 | A.03 Extraction reliability and retry | Roxy | P0 | Merged | [Task plan](tasks/A.03-extraction-reliability.md) | [#52](https://github.com/Roxyh-code/saqr/pull/52) |
 | A.04 (runtime), B.01–B.02 Investigator tools/context/state | Roxy | P0 | Merged | [Task plan](tasks/A.04-investigator-runtime.md) | [#53](https://github.com/Roxyh-code/saqr/pull/53) |
 | A.04 (guard), B.03–B.04 Semantic guard and shared budget | Roxy | P0 | Merged | [Task plan](tasks/B.03-B.04-trust-and-budget.md) | [#54](https://github.com/Roxyh-code/saqr/pull/54) |
-| B.05 Backend and deterministic business logic | Ibrahim | P0 | In Progress | [I.01–I.06 plans](#backend-implementation-plans-i01i06) | — |
+| B.05 Backend and deterministic business logic | Ibrahim | P0 | Implemented in I.01–I.07; production gates remain | [I.01–I.07 plans](#backend-implementation-plans-i01i07) | [#35](https://github.com/ibrahimMohamed124/saqr/pull/35) |
 | 5.01–5.05 Batch progress/results | Roxy | P0 | Merged | [Task plan](tasks/5.01-5.05-batch-progress-results.md) | [#55](https://github.com/Roxyh-code/saqr/pull/55) |
 | 6.01–6.05 Invoice detail | Roxy | P0 | Merged | [Task plan](tasks/6.01-6.05-invoice-detail.md) | [#56](https://github.com/Roxyh-code/saqr/pull/56) |
 | 7.02–7.05 Character runtime | Roxy | P0 | Merged | [Task plan](tasks/7.02-7.05-saqr-character.md) | [#57](https://github.com/Roxyh-code/saqr/pull/57) |
@@ -100,8 +112,9 @@ Roxy owns B.01–B.04 AI implementation; Ibrahim owns persisted state/job lifecy
 - [ ] I.04 Supplier normalization, integer-fils arithmetic, deterministic R1–R4 rules and VAT-at-risk aggregation (P0).
 - [ ] I.05 Processing attempts, retry/recovery, concurrency safeguards and idempotent eight-invoice demo seed (P0).
 - [ ] I.06 API/DTO/error contracts, report events, frontend integration and end-to-end backend validation (P0).
+- [ ] I.07 Upload chunking, bounded processing dispatch and LF repository normalization (P0 reliability; implementation and all PR CI gates passed in [upstream PR #35](https://github.com/ibrahimMohamed124/saqr/pull/35); cross-owner review and merge pending; does not resolve production authentication/tenant isolation or UAE FTA approval).
 
-See the I.01–I.06 task plans below for sequencing, dependencies and acceptance criteria. Do not use the older task boundaries from the historical phase checklist.
+See the I.01–I.07 task plans below for sequencing, dependencies and acceptance criteria. Do not use the older task boundaries from the historical phase checklist.
 
 ## Subsequent phases
 
@@ -216,7 +229,7 @@ Frontend/AI PRs #50–#57 are merged in the fork; backend I.01–I.03 are merged
 - Implement P0 vertical flow with typed mocks, then integrate verified backend contracts. P1/P2 must not block demo. Public demo uses synthetic invoices only until privacy/access controls are agreed.
 - Before each task, confirm actual main, scope, dependencies and acceptance tests; record PR and validation evidence; owner approves merge.
 
-## Backend implementation plans I.01–I.06
+## Backend implementation plans I.01–I.07
 
 The normative backend contract is [26 — Backend execution contract](../26-backend-execution-contract.md). These task plans are mandatory before implementation; update status and acceptance evidence here and in the implementing PR.
 
@@ -225,8 +238,9 @@ The normative backend contract is [26 — Backend execution contract](../26-back
 | I.01 PostgreSQL foundation, sessions and Alembic | Ibrahim | P0 | Merged | — | [Task plan](tasks/I.01-postgresql-foundation.md) |
 | I.02 PostgreSQL models, JSONB, enums and constraints | Ibrahim | P0 | Merged | I.01 | [Task plan](tasks/I.02-postgresql-data-model.md) |
 | I.03 Upload validation, private storage and page metadata | Ibrahim | P0 | Merged | I.01–I.02 | [Task plan](tasks/I.03-upload-and-page-contract.md) |
-| I.04 Supplier normalization, R1–R4, arithmetic and risk | Ibrahim | P0 | Pending | I.02 | [Task plan](tasks/I.04-deterministic-vat-rules.md) |
-| I.05 Processing attempts, recovery and idempotent demo batch | Ibrahim | P0 | Pending | I.01–I.04 | [Task plan](tasks/I.05-processing-recovery-and-demo.md) |
-| I.06 API/error/report contracts and integration | Ibrahim | P0 | Pending | I.02–I.05 + frontend DTO review | [Task plan](tasks/I.06-api-report-contract-and-integration.md) |
+| I.04 Supplier normalization, R1–R4, arithmetic and risk | Ibrahim | P0 | Implemented on main; FTA/product/legal approval open | I.02 | [Task plan](tasks/I.04-deterministic-vat-rules.md) |
+| I.05 Processing attempts, recovery and idempotent demo batch | Ibrahim | P0 | Implemented on main; bounded in-process dispatcher | I.01–I.04 | [Task plan](tasks/I.05-processing-recovery-and-demo.md) |
+| I.06 API/error/report contracts and integration | Ibrahim | P0 | Implemented on main; auth and final report policy open | I.02–I.05 + frontend DTO review | [Task plan](tasks/I.06-api-report-contract-and-integration.md) |
+| I.07 Upload chunking, bounded queue dispatch and LF policy | Ibrahim | P0 | Merged on main (PR #35) | I.03 + I.05 | [Task plan](tasks/I.07-platform-hardening.md) · [PR #35](https://github.com/ibrahimMohamed124/saqr/pull/35) |
 
-Execution order: complete I.01 first; I.02 follows it. I.03 and I.04 may proceed in parallel after I.02 because I.04 rule functions are pure, but R3 integration consumes the I.02 CheckRecord model. I.05 integrates I.01–I.04. I.06 integrates the resulting backend contracts with the frontend DTO owner. A task plan being present does not mean implementation has started or passed validation. No implementation starts before the matching plan and cross-owner DTO/evidence dependencies are reviewed.
+Historical execution order: I.01–I.06 were sequenced as recorded above; I.01–I.07 are now implemented on canonical main. The task plans remain the detailed record of implementation and evidence. Their merged status does not close the separately listed legal, security, provider, device or deployment gates.

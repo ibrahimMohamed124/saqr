@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 
 from app.models.enums import InvoiceStatus
 from app.schemas.finding import FindingRead
+from app.schemas.investigation import InvestigationRead
+from app.schemas.source_evidence import SourceEvidenceRead
 
 PageMime = Literal["image/png", "image/jpeg", "image/webp"]
 SaqrMood = Literal["calm", "thinking", "suspicious", "alarmed"]
@@ -36,4 +38,6 @@ class InvoiceDetailRead(BaseModel):
     status: InvoiceStatus
     extraction: dict[str, Any] | None
     findings: list[FindingRead]
+    investigations: list[InvestigationRead] = Field(default_factory=list)
+    source_evidence: SourceEvidenceRead | None = None
     saqr: SaqrRead | None

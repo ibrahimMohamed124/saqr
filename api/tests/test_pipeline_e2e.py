@@ -191,6 +191,25 @@ def test_full_pipeline_investigator_and_bilingual_report(env: Env) -> None:
         for invoice in invoices:
             attempt = session.get(ProcessingAttempt, invoice.current_attempt_id)
             assert attempt is not None and attempt.status is ProcessingAttemptStatus.SUCCEEDED
+            assert invoice.extracted_data_json is not None
+            processing_data = invoice.extracted_data_json["processing"]
+            assert processing_data["attempt_id"] == str(invoice.current_attempt_id)
+            source_evidence = processing_data["source_evidence"]
+            assert source_evidence["policy_version"] == "r2-source-gate-v1"
+            assert source_evidence["final_pass"]["table_status"] in (
+                "corroborated", "unsupported", "conflict", "low_confidence",
+            )
+            assert "table" not in source_evidence["final_pass"]
+            assert source_evidence["final_pass"]["r2_ready"] is (
+                invoice.status is InvoiceStatus.READY
+            )
+            assert source_evidence["admitted_model_calls"] in (1, 2)
+            assert source_evidence["retry_outcome"] == processing_data["retry_outcome"]
+            assert source_evidence["retry_outcome"] in (
+                "not_needed_or_unsupported", "budget_exhausted", "completed", "failed",
+            )
+            assert "raw_ocr_text" not in source_evidence
+            assert "provider_response" not in source_evidence
             findings = list(
                 session.scalars(
                     select(InvoiceFinding).where(InvoiceFinding.invoice_id == invoice.id)
@@ -227,6 +246,33 @@ def test_full_pipeline_investigator_and_bilingual_report(env: Env) -> None:
         assert session.scalar(select(func.count(AgentRun.id))) == total_expected_runs
 
     client = TestClient(app)  # no lifespan: the redispatcher would target the real database
+
+    # The invoice API exposes only current-attempt recommendations that passed the semantic
+    # guard, plus redacted tool names/outcomes/durations. It never returns fact IDs or raw values.
+    verified_run = next(run for run in runs if run.recommendation_verified)
+    verified_invoice = next(
+        invoice for invoice in invoices if invoice.id == verified_run.invoice_id
+    )
+    detail_response = client.get(f"/api/v1/invoices/{verified_invoice.id}")
+    assert detail_response.status_code == 200
+    detail_payload = detail_response.json()
+    public_source = detail_payload["source_evidence"]
+    assert public_source is not None
+    persisted_source = verified_invoice.extracted_data_json["processing"]["source_evidence"]
+    assert public_source["retry_outcome"] == persisted_source["retry_outcome"]
+    public_run = next(
+        row for row in detail_payload["investigations"]
+        if row["finding_id"] == str(verified_run.finding_id)
+    )
+    assert public_run["status"] == "VERIFIED"
+    assert public_run["recommendation_verified"] is True
+    assert public_run["recommendation_en"] == verified_run.recommendation_en
+    assert public_run["recommendation_ar"] == verified_run.recommendation_ar
+    serialized_audit = str(detail_payload["investigations"])
+    assert "fact_ids" not in serialized_audit
+    assert "result_json" not in serialized_audit
+    assert "arguments_json" not in serialized_audit
+
     en = client.post(f"/api/v1/batches/{batch_id}/report/generate", json={"language": "en"})
     ar = client.post(f"/api/v1/batches/{batch_id}/report/generate", json={"language": "ar"})
     assert en.status_code == 201 and ar.status_code == 201
