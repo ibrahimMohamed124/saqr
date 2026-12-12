@@ -34,7 +34,9 @@ class Settings(BaseSettings):
     processing_min_ocr_confidence: int = Field(default=75, ge=0, le=100)
     processing_heartbeat_seconds: float = Field(default=10.0, gt=0, le=120)
     processing_stale_after_seconds: float = Field(default=180.0, gt=0, le=3600)
-    processing_queue_grace_seconds: float = Field(default=30.0, ge=0, le=600)
+    processing_queue_grace_seconds: float = Field(default=0.0, ge=0, le=600)
+    processing_max_concurrency: int = Field(default=2, ge=1, le=8)
+    processing_dispatch_interval_seconds: float = Field(default=2.0, gt=0, le=60)
     ocr_engine: str = "tesseract"
     tesseract_langs: str = "eng+ara"
     tts_enabled: bool = False
