@@ -134,19 +134,22 @@ async def evaluate_case(
     mode: MODE = "live" if extraction is not None else "ocr_oracle"
     start = monotonic()
     ocr = TesseractOCR("eng+ara" if case.layout == "arabic" else "eng")
+    min_confidence = float(get_settings().processing_min_ocr_confidence)
     try:
         if extraction is None:
             async with asyncio.timeout(BUDGET.timeout_seconds):
                 pages = tuple([await ocr.read(page, timeout_seconds=20)
                                for page in rendered.pages])
             candidate = case.oracle()
-            assessment = assess_reliability(candidate, pages, min_confidence=80)
+            assessment = assess_reliability(
+                candidate, pages, min_confidence=min_confidence,
+            )
             result = score_extraction(case, rendered, candidate, assessment, mode=mode)
             result.update({"admitted_calls": 0, "input_tokens": 0, "output_tokens": 0})
         else:
             live = await read_reliably(
                 extraction, ocr, rendered.pages, limits=LIMITS, budget=BUDGET,
-                min_confidence=80,
+                min_confidence=min_confidence,
             )
             result = score_extraction(
                 case, rendered, live.extraction.candidate, live.assessment, mode=mode,
@@ -181,6 +184,7 @@ async def evaluate_case(
                 else "TIMEOUT" if isinstance(exc, TimeoutError) else "INVALID_STAGE_INPUT"
             ),
         }
+    result["min_ocr_confidence"] = min_confidence
     result["elapsed_ms"] = int((monotonic() - start) * 1000)
     return result
 

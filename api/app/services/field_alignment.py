@@ -187,6 +187,9 @@ class FieldObservation:
     box: FieldBox | None = None
     explicit_aed: bool = False
     can_reread: bool = False
+    # Minimum Tesseract word score (0–100) on the unique matched source line.
+    # This is an OCR engine score, not a calibrated probability.
+    confidence_pct: float | None = None
 
 
 def _explicit_aed(value: str) -> bool:
@@ -303,16 +306,24 @@ def observe_fields(
         page, words, confidence, currency_in_label = occurrences[0]
         text = _text(words)
         if confidence < min_confidence:
-            result.append(FieldObservation(target.key, "low_confidence"))
+            result.append(
+                FieldObservation(
+                    target.key, "low_confidence", confidence_pct=confidence,
+                )
+            )
         elif missing or not _matches(text, target):
             readable = bool(text.strip()) and (target.kind != "money" or _money(text) is not None)
             result.append(FieldObservation(
-                target.key, "missing" if missing else "conflict", can_reread=readable,
+                target.key,
+                "missing" if missing else "conflict",
+                can_reread=readable,
+                confidence_pct=confidence,
             ))
         else:
             result.append(FieldObservation(
                 target.key, "corroborated", _box(target, page, words, confidence),
                 explicit_aed=target.kind == "money" and (currency_in_label or _explicit_aed(text)),
+                confidence_pct=confidence,
             ))
     return tuple(result)
 

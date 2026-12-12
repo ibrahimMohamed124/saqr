@@ -7,7 +7,7 @@ from app.integrations.llm_provider import VisionPage
 from app.integrations.ocr_tesseract import OCRPage, parse_tsv
 from app.schemas.extraction import InvoiceExtraction
 from app.services.canonical_pages import PageLimits, validate_pages
-from app.services.field_alignment import align_fields
+from app.services.field_alignment import align_fields, observe_fields
 
 HEADER = (
     "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\t"
@@ -111,3 +111,66 @@ def test_non_aed_money_never_aligned() -> None:
     value = candidate().model_copy(update={"currency": "other"})
     page = parse_tsv(image_page(), tsv([["VAT", "total:", "62.50"]]))
     assert align_fields(value, (page,), min_confidence=80) == ()
+
+
+def test_observations_retain_only_the_unique_line_score_without_raw_ocr_text() -> None:
+    invoice = candidate()
+    observed = observe_fields(
+        invoice,
+        (
+            parse_tsv(
+                image_page(),
+                tsv([
+                    ["Invoice", "No:", "INV-01"],
+                    ["VAT", "total:", "60.00"],
+                    ["Grand", "total:", "1,312.50"],
+                ]),
+            ),
+        ),
+        min_confidence=80,
+    )
+    by_key = {item.field_key: item for item in observed}
+
+    assert by_key["invoice_number"].status == "corroborated"
+    assert by_key["invoice_number"].confidence_pct == 96
+    assert by_key["invoice_number"].box is not None
+    assert by_key["invoice_number"].box.confidence == pytest.approx(0.96)
+
+    assert by_key["total_vat_fils"].status == "conflict"
+    assert by_key["total_vat_fils"].confidence_pct == 96
+    assert by_key["total_vat_fils"].box is None
+
+    assert by_key["grand_total_fils"].status == "corroborated"
+    assert by_key["grand_total_fils"].confidence_pct == 96
+
+
+def test_low_confidence_and_ambiguous_fields_keep_no_geometry() -> None:
+    low = parse_tsv(
+        image_page(),
+        tsv([["Invoice", "No:", "INV-01"]], confidence=50),
+    )
+    ambiguous = parse_tsv(
+        image_page(),
+        tsv([
+            ["Invoice", "No:", "INV-01"],
+            ["Invoice", "number:", "INV-01"],
+        ]),
+    )
+
+    low_result = {
+        item.field_key: item for item in observe_fields(
+            candidate(), (low,), min_confidence=80,
+        )
+    }["invoice_number"]
+    ambiguous_result = {
+        item.field_key: item for item in observe_fields(
+            candidate(), (ambiguous,), min_confidence=80,
+        )
+    }["invoice_number"]
+
+    assert low_result.status == "low_confidence"
+    assert low_result.confidence_pct == 50
+    assert low_result.box is None
+    assert ambiguous_result.status == "ambiguous"
+    assert ambiguous_result.confidence_pct is None
+    assert ambiguous_result.box is None
