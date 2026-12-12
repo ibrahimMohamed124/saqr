@@ -227,6 +227,27 @@ def test_full_pipeline_investigator_and_bilingual_report(env: Env) -> None:
         assert session.scalar(select(func.count(AgentRun.id))) == total_expected_runs
 
     client = TestClient(app)  # no lifespan: the redispatcher would target the real database
+
+    # The invoice API exposes only current-attempt recommendations that passed the semantic
+    # guard, plus redacted tool names/outcomes/durations. It never returns fact IDs or raw values.
+    verified_run = next(run for run in runs if run.recommendation_verified)
+    verified_invoice = next(invoice for invoice in invoices if invoice.id == verified_run.invoice_id)
+    detail_response = client.get(f"/api/v1/invoices/{verified_invoice.id}")
+    assert detail_response.status_code == 200
+    detail_payload = detail_response.json()
+    public_run = next(
+        row for row in detail_payload["investigations"]
+        if row["finding_id"] == str(verified_run.finding_id)
+    )
+    assert public_run["status"] == "VERIFIED"
+    assert public_run["recommendation_verified"] is True
+    assert public_run["recommendation_en"] == verified_run.recommendation_en
+    assert public_run["recommendation_ar"] == verified_run.recommendation_ar
+    serialized_audit = str(detail_payload["investigations"])
+    assert "fact_ids" not in serialized_audit
+    assert "result_json" not in serialized_audit
+    assert "arguments_json" not in serialized_audit
+
     en = client.post(f"/api/v1/batches/{batch_id}/report/generate", json={"language": "en"})
     ar = client.post(f"/api/v1/batches/{batch_id}/report/generate", json={"language": "ar"})
     assert en.status_code == 201 and ar.status_code == 201
