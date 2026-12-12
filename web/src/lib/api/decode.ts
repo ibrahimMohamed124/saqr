@@ -168,7 +168,7 @@ function sourceField(v: unknown): SourceFieldEvidence {
   if (o.box !== null && boxValue === null) throw new ContractError("source geometry");
   if (boxValue && boxValue.field_key !== field_key) throw new ContractError("source geometry field");
   if (status === "corroborated") {
-    if (!boxValue || confidence_pct === null || boxValue.confidence === null
+    if (!boxValue || confidence_pct === null || typeof boxValue.confidence !== "number"
         || Math.abs(boxValue.confidence * 100 - confidence_pct) > 0.01) {
       throw new ContractError("corroborated source evidence");
     }
