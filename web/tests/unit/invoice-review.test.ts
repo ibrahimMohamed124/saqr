@@ -65,3 +65,73 @@ describe("private raster transport", () => {
     await expect(createHttpApi("https://example.invalid", fetcher).getInvoicePage("invoice", 0)).rejects.toBeInstanceOf(ContractError);
   });
 });
+
+
+describe("investigator audit trail contract", () => {
+  it("accepts verified bilingual recommendations and redacted tool metadata", () => {
+    const input = {
+      ...detail(),
+      investigations: [{
+        finding_id: "vat",
+        status: "VERIFIED",
+        recommendation_verified: true,
+        action: "REQUEST_CORRECTED_INVOICE",
+        recommendation_en: "Ask the supplier for a corrected invoice.",
+        recommendation_ar: "اطلب من المورد فاتورة مصححة.",
+        guard_version: "semantic-v1",
+        tool_calls: [{ tool: "vat_calculator", outcome: "found", duration_ms: 12 }],
+      }],
+    };
+    const decoded = decodeInvoice(input);
+    expect(decoded.investigations).toEqual(input.investigations);
+  });
+
+  it("rejects candidate text when the server did not verify the recommendation", () => {
+    const input = {
+      ...detail(),
+      investigations: [{
+        finding_id: "vat",
+        status: "MANUAL_REVIEW",
+        recommendation_verified: false,
+        action: null,
+        recommendation_en: "Unverified candidate text",
+        recommendation_ar: null,
+        guard_version: null,
+        tool_calls: [],
+      }],
+    };
+    expect(() => decodeInvoice(input)).toThrow(ContractError);
+  });
+
+  it("rejects stale finding references and unknown tool outcomes", () => {
+    const staleFinding = {
+      ...detail(),
+      investigations: [{
+        finding_id: "old-finding",
+        status: "MANUAL_REVIEW",
+        recommendation_verified: false,
+        action: null,
+        recommendation_en: null,
+        recommendation_ar: null,
+        guard_version: null,
+        tool_calls: [],
+      }],
+    };
+    expect(() => decodeInvoice(staleFinding)).toThrow(ContractError);
+
+    const invalidTool = {
+      ...detail(),
+      investigations: [{
+        finding_id: "vat",
+        status: "MANUAL_REVIEW",
+        recommendation_verified: false,
+        action: null,
+        recommendation_en: null,
+        recommendation_ar: null,
+        guard_version: null,
+        tool_calls: [{ tool: "vat_calculator", outcome: "raw_model_text", duration_ms: 12 }],
+      }],
+    };
+    expect(() => decodeInvoice(invalidTool)).toThrow(ContractError);
+  });
+});
