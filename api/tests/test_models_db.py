@@ -2086,7 +2086,9 @@ def test_i06_invoice_detail_contract(session: Session) -> None:
     session.flush()
     invoice.current_attempt_id = initial_attempt.id
     assert invoice.extracted_data_json is not None
-    invoice.extracted_data_json["processing"].update({
+    stored_extraction = dict(invoice.extracted_data_json)
+    stored_processing = dict(stored_extraction["processing"])
+    stored_processing.update({
         "attempt_id": str(initial_attempt.id),
         "source_evidence": {
             "policy_version": "r2-source-gate-v1",
@@ -2140,6 +2142,8 @@ def test_i06_invoice_detail_contract(session: Session) -> None:
         },
         "raw_ocr_text": "PRIVATE OCR TRANSCRIPT MUST NOT BE RETURNED",
     })
+    stored_extraction["processing"] = stored_processing
+    invoice.extracted_data_json = stored_extraction
     finding.attempt_id = initial_attempt.id
     session.add(finding)
     session.flush()
