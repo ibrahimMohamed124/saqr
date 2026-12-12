@@ -1,4 +1,4 @@
-import { pageMimeTypes, batchStatuses, invoiceStatuses, MAX_BATCH_INVOICES, type Batch, type Client, type ClientReport, type FieldBox, type Finding, type InvoiceDetail, type InvoicePage, type InvoiceStatus, type InvoiceSummary, type UploadReceipt, type ReportEvent } from "./contracts";
+import { pageMimeTypes, batchStatuses, invoiceStatuses, MAX_BATCH_INVOICES, type Batch, type Client, type ClientReport, type FieldBox, type Finding, type InvoiceDetail, type InvoiceInvestigation, type InvoicePage, type InvoiceStatus, type InvoiceSummary, type UploadReceipt, type ReportEvent } from "./contracts";
 
 export class ContractError extends Error {
   constructor(field: string) { super("Invalid API response: " + field); this.name = "ContractError"; }
@@ -99,6 +99,46 @@ function finding(v: unknown, pages?: InvoicePage[]): Finding {
     ...(typeof o.ruleset_version === "string" ? { ruleset_version: o.ruleset_version } : {}),
   };
 }
+function investigation(v: unknown): InvoiceInvestigation {
+  const o = object(v);
+  const finding_id = nonblank(o.finding_id);
+  const status = oneOf(o.status, ["VERIFIED", "MANUAL_REVIEW", "FAILED"]);
+  if (typeof o.recommendation_verified !== "boolean") throw new ContractError("investigation verification");
+  const action = o.action === null ? null : oneOf(o.action, [
+    "REQUEST_CORRECTED_INVOICE", "REQUEST_MISSING_RECORD", "REVIEW_POSSIBLE_DUPLICATE",
+    "VERIFY_SUPPLIER_DETAILS", "MANUAL_REVIEW", "NO_ACTION",
+  ]);
+  const recommendation_en = o.recommendation_en === null ? null : nonblank(o.recommendation_en);
+  const recommendation_ar = o.recommendation_ar === null ? null : nonblank(o.recommendation_ar);
+  const guard_version = o.guard_version === null ? null : nonblank(o.guard_version);
+  if (o.recommendation_verified) {
+    if (status !== "VERIFIED" || action === null || recommendation_en === null
+        || recommendation_ar === null || guard_version === null) {
+      throw new ContractError("verified investigation completeness");
+    }
+  } else if (status === "VERIFIED" || action !== null || recommendation_en !== null
+      || recommendation_ar !== null || guard_version !== null) {
+    throw new ContractError("unverified investigation content");
+  }
+  const tool_calls = array(o.tool_calls, item => {
+    const tool = object(item);
+    return {
+      tool: oneOf(tool.tool, [
+        "supplier_lookup", "similar_invoices", "rule_source_lookup", "vat_calculator", "unknown",
+      ]),
+      outcome: oneOf(tool.outcome, [
+        "found", "not_found", "unavailable", "rejected", "timeout", "failed", "interrupted",
+      ]),
+      duration_ms: tool.duration_ms === null ? null : integer(tool.duration_ms),
+    };
+  });
+  if (tool_calls.length > 5) throw new ContractError("investigation tool-call limit");
+  return {
+    finding_id, status, recommendation_verified: o.recommendation_verified,
+    action, recommendation_en, recommendation_ar, guard_version, tool_calls,
+  };
+}
+
 export function decodeInvoice(v: unknown): InvoiceDetail {
   const o = object(v), id = string(o.id);
   const batchId = o.batch_id === undefined ? undefined : string(o.batch_id);
@@ -112,9 +152,14 @@ export function decodeInvoice(v: unknown): InvoiceDetail {
   if (pages && (pages.length > 30 || pages.some((p, i) => p.page_index !== i))) throw new ContractError("page sequence");
   const findings = array(o.findings, item => finding(item, pages));
   if (new Set(findings.map(f => f.id)).size !== findings.length) throw new ContractError("duplicate findings");
+  const investigations = o.investigations === undefined ? [] : array(o.investigations, investigation);
+  if (investigations.some(item => !findings.some(f => f.id === item.finding_id))
+      || new Set(investigations.map(item => item.finding_id)).size !== investigations.length) {
+    throw new ContractError("investigation finding scope");
+  }
   const s = o.saqr == null ? null : object(o.saqr);
   return {
-    id, status: status(o.status), extraction: o.extraction === null ? null : object(o.extraction), findings,
+    id, status: status(o.status), extraction: o.extraction === null ? null : object(o.extraction), findings, investigations,
     ...(batchId === undefined ? {} : { batch_id: batchId }),
     ...(o.invoice_number === undefined ? {} : { invoice_number: nullable(o.invoice_number) }),
     ...(pages === undefined ? {} : { pages }),
