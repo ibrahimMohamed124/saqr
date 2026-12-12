@@ -41,7 +41,7 @@ A user can capture or upload invoices, follow batch processing, inspect findings
 
 - **Capture invoices on mobile.** Use the camera or select image and PDF files. Each uploaded file represents one invoice; a multi-page PDF remains one invoice.
 - **Review batches.** Follow processing progress and open individual invoice details when a batch finishes.
-- **Keep findings tied to evidence.** Invoice pages are stored as canonical page images. Confirmed evidence can be highlighted on the matching page; uncertain geometry is omitted rather than guessed.
+- **Keep findings tied to evidence.** Invoice pages are stored as canonical page images. Confirmed deterministic findings and independently corroborated OCR fields can be highlighted on the exact source page; uncertain geometry is omitted rather than guessed. The review shows per-field OCR status, the Tesseract line score, first/final reliability passes and any targeted reread outcome. OCR scores are not calibrated probabilities, and raw OCR text is not exposed.
 - **Run deterministic VAT checks.** The configured R1–R4 rules cover required invoice details, VAT arithmetic, supporting check-record presence, and possible duplicate invoices.
 - **Offer an opt-in scan preview.** The live camera preview can send occasional frames to the development API for preliminary OCR/arithmetic hints. It is not a completed invoice audit and does not create persisted findings.
 - **Explain verified findings.** The bounded Investigator is optional and disabled by default. For explicitly enabled, non-demo runs, the invoice detail API exposes only the current-attempt recommendation after semantic verification, plus redacted tool names, outcomes and durations. Unverified candidates and raw model/tool content remain private; the Investigator cannot change rule outcomes, invoice fields or financial totals.
@@ -82,7 +82,7 @@ This is a high-level view of the repository's processing boundaries. The Investi
 | PostgreSQL models, migrations, private file storage and canonical pages | Backend implementation present; data APIs are not tenant-authorized |
 | Processing attempts, retry/recovery path and eight-invoice synthetic demo batch | Backend MVP implementation present; a bounded lifespan dispatcher runs up to the configured concurrency (default 2, maximum 8). FastAPI BackgroundTasks only wake it. Run one API worker; this is not a durable external queue. |
 | R1–R4 checks and risk aggregation | Implemented as provisional, versioned engineering fixtures; not an approved FTA ruleset |
-| Investigator runtime, guards and read-only audit trail | Verified EN/AR recommendations and redacted current-attempt tool activity can be shown; disabled by default, with real evidence-source integrations unavailable |
+| Source-evidence and Investigator audit trail | Current-attempt OCR corroboration, confidence/geometry, reliability passes, verified EN/AR recommendations and redacted tool activity are exposed; raw OCR/model/tool payloads are withheld. Investigator remains disabled by default and unsupported external lookups remain unavailable |
 | Client report API | Current-version, source-fingerprinted EN/AR summaries are implemented; supplier notes remain withheld and final policy/integration validation is pending |
 | Production authentication and tenant isolation | Not implemented; production data routes fail closed rather than exposing unauthenticated data |
 
