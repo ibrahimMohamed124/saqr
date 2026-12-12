@@ -2085,6 +2085,7 @@ def test_i06_invoice_detail_contract(session: Session) -> None:
     session.add(initial_attempt)
     session.flush()
     invoice.current_attempt_id = initial_attempt.id
+    assert invoice.extracted_data_json is not None
     invoice.extracted_data_json["processing"].update({
         "attempt_id": str(initial_attempt.id),
         "source_evidence": {
