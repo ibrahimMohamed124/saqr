@@ -76,7 +76,7 @@ export function createMockApi(now = Date.now): SaqrApi {
         check(signal);
         const invoiceId = next("invoice");
         const pages = await uploadedPage(file);
-        items.push({ file: pages.length ? file : undefined, readyAt: now() + 600, summary: { id: invoiceId, invoice_number: null, status: "NEEDS_MANUAL_REVIEW", risk_level: null, input_vat_fils: null }, detail: { id: invoiceId, status: "NEEDS_MANUAL_REVIEW", extraction: null, findings: [], saqr: null, pages } });
+        items.push({ file: pages.length ? file : undefined, readyAt: now() + 600, summary: { id: invoiceId, invoice_number: null, status: "NEEDS_MANUAL_REVIEW", risk_level: null, input_vat_fils: null }, detail: { id: invoiceId, status: "NEEDS_MANUAL_REVIEW", extraction: null, findings: [], investigations: [], saqr: null, pages } });
       }
       check(signal);
       if (b.items.length + items.length > MAX_BATCH_INVOICES) throw new ApiError("UPLOAD_COUNT_INVALID", 400);
@@ -105,7 +105,7 @@ export function createMockApi(now = Date.now): SaqrApi {
         const item = b.items.find(i => i.summary.id === id);
         if (item) return now() >= item.readyAt
           ? { ...structuredClone(item.detail), batch_id: batchId }
-          : { id, batch_id: batchId, status: "EXTRACTING", extraction: null, findings: [], saqr: null, pages: [] };
+          : { id, batch_id: batchId, status: "EXTRACTING", extraction: null, findings: [], investigations: [], saqr: null, pages: [] };
       }
       throw new ApiError("INVOICE_NOT_FOUND", 404);
     },

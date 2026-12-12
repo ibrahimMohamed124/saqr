@@ -21,7 +21,7 @@ const finding = (severity: Finding["severity"], status: Finding["status"] = "OPE
   id: severity, rule_id: "R2_VAT_ARITHMETIC", severity, status, field_key: null, boxes: [], message: "Review",
 });
 const invoice = (status: InvoiceDetail["status"], ...findings: Finding[]): InvoiceDetail => ({
-  id: "invoice", status, findings, extraction: null, saqr: { mood: "calm", line: "Checked line", line_verified: true },
+  id: "invoice", status, findings, investigations: [], extraction: null, saqr: { mood: "calm", line: "Checked line", line_verified: true },
 });
 
 describe("authoritative character presentation", () => {

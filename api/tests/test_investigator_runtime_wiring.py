@@ -46,13 +46,22 @@ def scope() -> FindingScope:
     )
 
 
+def vat_scope() -> FindingScope:
+    return FindingScope(
+        client_id="c1", batch_id="b1", invoice_id="i1", finding_id="f1",
+        rule_id="R2_VAT_ARITHMETIC", ruleset_version="demo-provisional-2026-12-03",
+    )
+
+
 class FakeTransport:
     def __init__(self, *responses: dict[str, object] | BaseException) -> None:
         self.responses = list(responses)
         self.calls = 0
+        self.requests: list[LLMRequest] = []
 
     async def complete(self, request: LLMRequest) -> LLMReply:
         self.calls += 1
+        self.requests.append(request)
         item = self.responses.pop(0)
         if isinstance(item, BaseException):
             raise item
@@ -180,3 +189,61 @@ def test_stale_scope_is_rejected_without_calling_provider() -> None:
 def test_worker_default_resolves_runtime_from_configuration() -> None:
     # The worker's default sentinel means "resolve from settings"; None disables it.
     assert processing.USE_CONFIGURED_RUNTIME is not None
+
+
+VAT_TOOL = {
+    "kind": "tool", "tool": "vat_calculator",
+    "action": None, "template_id": None, "evidence": [],
+}
+VAT_RECOMMENDATION = {
+    "kind": "recommendation", "tool": None,
+    "action": "REQUEST_CORRECTED_INVOICE", "template_id": "vat_mismatch",
+    "evidence": [
+        {"role": "stated_vat", "fact_id": "f1:stated_vat"},
+        {"role": "expected_vat", "fact_id": "f1:expected_vat"},
+    ],
+}
+
+
+def test_default_runtime_uses_scoped_persisted_vat_calculation() -> None:
+    transport = FakeTransport(VAT_TOOL, VAT_RECOMMENDATION)
+    rt = ConfiguredInvestigatorRuntime(settings(), "openai_compatible", transport)
+    context = build_context(
+        vat_scope(),
+        {
+            "mismatch_field": "totals.total_vat_fils",
+            "extracted_fils": 700,
+            "recomputed_fils": 750,
+        },
+        "totals.total_vat_fils",
+    )
+    rt._load = lambda _scope, _attempt: context  # type: ignore[method-assign]
+
+    _loaded, checked = asyncio.run(
+        rt.run_checked(scope=vat_scope(), attempt_id=uuid4())
+    )
+
+    assert checked.snapshot.status == "verified"
+    assert checked.snapshot.tool_calls == 1
+    assert checked.recommendation.verified is True
+    assert transport.calls == 2
+    first_context = transport.requests[0].text_context
+    second_context = transport.requests[1].text_context
+    assert first_context is not None and second_context is not None
+    first = json.loads(first_context)
+    second = json.loads(second_context)
+    assert "vat_calculator" in first["available_tools"]
+    assert second["lookup_status"]["vat_calculator"] == "found"
+    calculation = next(
+        fact for fact in second["facts"] if fact["role"] == "recomputed_vat"
+    )
+    assert calculation == {
+        "id": "calc:f1:expected_vat",
+        "role": "recomputed_vat",
+        "value": 750,
+        "source": "vat_calculator",
+    }
+    # The candidate still has to cite the original rule-owned facts.
+    assert checked.recommendation.fact_ids == ("f1:stated_vat", "f1:expected_vat")
+    assert "client_id" not in second_context
+    assert "invoice_id" not in second_context

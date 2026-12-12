@@ -21,7 +21,8 @@ from app.agent.investigator import (
     InvestigatorBudget,
     investigate_checked,
 )
-from app.agent.tools import EvidenceSource, ToolResult
+from app.agent.tools import EvidenceSource
+from app.agent.worker_bridge import ScopedRuleEvidence
 from app.core.config import Settings
 from app.db.session import get_sessionmaker
 from app.integrations.execution_budget import ExecutionBudget, ExecutionLimits
@@ -75,19 +76,6 @@ class _ProcessInvestigatorSlots:
 _PROCESS_INVESTIGATOR_SLOTS = _ProcessInvestigatorSlots()
 
 
-class UnavailableEvidenceSource:
-    """Honest placeholder: no tool backend is implemented, so every lookup is unavailable.
-
-    No facts are fabricated; the model can still propose a template that the guard verifies
-    against the original rule facts, otherwise the result falls back to manual review.
-    """
-
-    async def _unavailable(self, context: FindingContext) -> ToolResult:
-        return ToolResult(scope=context.scope, status="unavailable", facts=())
-
-    supplier_lookup = similar_invoices = rule_source_lookup = vat_calculator = _unavailable
-
-
 def estimate_input_tokens(request: LLMRequest) -> int:
     """Conservative admission estimate: UTF-8 bytes of everything sent (>= token count)."""
     size = len(request.instructions.encode("utf-8"))
@@ -123,7 +111,9 @@ class ConfiguredInvestigatorRuntime:
         self._settings = settings
         self._provider = provider
         self._transport = transport
-        self._source: EvidenceSource = evidence_source or UnavailableEvidenceSource()
+        # The default adapter is created per finding so its facts cannot cross scopes.
+        # Explicitly injected adapters remain available for controlled integrations/tests.
+        self._source = evidence_source
         self._slots = _PROCESS_INVESTIGATOR_SLOTS
         self._slots.configure(settings.investigator_max_concurrency)
 
@@ -170,13 +160,14 @@ class ConfiguredInvestigatorRuntime:
             raise ValueError("STALE_INVESTIGATION_SCOPE")  # worker records no fake result
         async with self._slots.slot():
             result: CheckedInvestigation | None = None
+            source = self._source or ScopedRuleEvidence(context)
             for attempt_no in range(self._settings.investigator_max_retries + 1):
                 adapter, limits = self._run_parts()
                 result = await investigate_checked(
                     run_id=f"{scope.finding_id}:run{attempt_no + 1}",
                     context=context,
                     adapter=adapter,
-                    source=self._source,
+                    source=source,
                     budget=limits,
                 )
                 if not _is_transient_failure(result):

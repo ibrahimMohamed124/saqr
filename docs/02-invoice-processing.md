@@ -66,15 +66,15 @@ Populate report templates only from verified invoice/finding fields. Report gene
 
 ## Demo processing strategy
 
-**Proposed baseline:** return HTTP `202 Accepted` once invoice records are created, run processing using FastAPI background tasks, and have the client poll batch/invoice status approximately once per second while items remain active.
+**Proposed baseline:** return HTTP `202 Accepted` once invoice records are created, wake the single bounded lifespan dispatcher, and have the client poll batch/invoice status approximately once per second while items remain active. The dispatcher claims at most `PROCESSING_MAX_CONCURRENCY` attempts (default 2, maximum 8), and fetches no more queued rows than the number of available slots. The route background task only signals the dispatcher; it does not run invoice processing.
 
 Polling stops when each invoice reaches `READY`, `NEEDS_MANUAL_REVIEW`, or `FAILED`. Poll the batch summary rather than polling every invoice independently when the batch summary is sufficient.
 
-**Reliability limitation:** FastAPI background tasks are not a durable job queue. If the API process restarts, in-flight work may be lost; B.05 requires safe stale-attempt detection and explicit recovery/failure for demo; full durability remains an open production concern. Do not describe this as production-grade queue durability.
+**Reliability limitation:** the bounded dispatcher is still in-process and is not a durable external queue. If the API process restarts, in-flight work may be lost; heartbeat recovery marks stale work retryable/failed and queued rows are rediscovered after restart, but this is not exactly-once provider execution. Keep one API worker and do not describe this as production-grade queue durability.
 
 ## Idempotency and pipeline recovery
 
-Task B.05 — proposed P0 acceptance, coordinate with backend and frontend owners before live integration. Do not imply durable execution from FastAPI background tasks.
+Task B.05 — proposed P0 acceptance, coordinate with backend and frontend owners before live integration. Do not imply durable execution from the in-process dispatcher.
 
 - Define a stable operation identity for retried upload/demo/report mutations (proposed idempotency key scoped to authorized session/client, endpoint and batch as applicable), with a request fingerprint and atomic uniqueness. Same logical request returns/references its original outcome or in-progress state; conflicting reuse with different payload is rejected. Distinct intentional uploads remain distinct even if file contents match, so R4 can detect business duplicates. Agree header/response/retention contract before frontend sends it.
 - Enforce the 20-invoice cap atomically under concurrent requests. Use explicit permitted stage transitions and transactional persistence of stage outputs/status where feasible; avoid duplicate findings, risk contributions or report records. A retry after failure must not accidentally create a new invoice. Coordinate report regeneration policy; keep one current report per batch/language.
