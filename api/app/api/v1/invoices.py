@@ -8,6 +8,7 @@ from typing import Annotated, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -33,6 +34,7 @@ from app.schemas.finding import FindingEvidenceRead, FindingRead, InvoiceBoxRead
 from app.schemas.invoice import InvoiceDetailRead, InvoicePageRead, PageMime, SaqrMood, SaqrRead
 from app.schemas.processing import InvoiceRetryReceipt
 from app.schemas.uploads import CheckRecordReceipt
+from app.schemas.source_evidence import SourceEvidenceRead
 from app.services.private_storage import PrivateFileStorage
 from app.services.processing import (
     is_invoice_retryable,
@@ -80,6 +82,33 @@ def _public_candidate(invoice: Invoice) -> dict[str, object] | None:
         return None
     candidate = stored.get("candidate")
     return candidate if isinstance(candidate, dict) else None
+
+
+def _public_source_evidence(
+    invoice: Invoice, *, page_count: int,
+) -> SourceEvidenceRead | None:
+    """Return source corroboration only when it belongs to the invoice's current attempt."""
+    stored = invoice.extracted_data_json
+    if not isinstance(stored, dict) or invoice.current_attempt_id is None:
+        return None
+    processing = stored.get("processing")
+    if (
+        not isinstance(processing, dict)
+        or processing.get("attempt_id") != str(invoice.current_attempt_id)
+    ):
+        return None
+    raw = processing.get("source_evidence")
+    if not isinstance(raw, dict):
+        return None
+    try:
+        evidence = SourceEvidenceRead.model_validate(raw)
+    except (ValidationError, TypeError, ValueError):
+        return None
+    for assessment in (evidence.first_pass, evidence.final_pass):
+        for item in assessment.fields:
+            if item.box is not None and item.box.page >= page_count:
+                return None
+    return evidence
 
 
 def _public_evidence(finding: InvoiceFinding) -> list[FindingEvidenceRead]:
@@ -263,6 +292,9 @@ def get_invoice_detail(
         status=invoice.status,
         extraction=_public_candidate(invoice),
         findings=findings,
+        source_evidence=_public_source_evidence(
+            invoice, page_count=len(pages)
+        ),
         saqr=_public_saqr(session, invoice_id, invoice.current_attempt_id),
     )
 
