@@ -16,7 +16,7 @@ import { SaqrCallout } from "@/components/saqr/SaqrCallout";
 import { invoiceMood } from "@/lib/saqr-mood";
 import { getBrowserApi } from "@/lib/api";
 import { invoiceQuery, isTerminal } from "@/lib/api/queries";
-import type { Finding, InvoiceDetail, InvoiceInvestigation, InvestigationToolName } from "@/lib/api/contracts";
+import type { FieldBox, Finding, InvoiceDetail, InvoiceInvestigation, InvestigationToolName, SourceEvidence } from "@/lib/api/contracts";
 import { findingPage } from "@/lib/invoice-review";
 import { invoiceNarration } from "@/lib/saqr-narration";
 import { ApiError } from "@/lib/api/http";
@@ -144,9 +144,120 @@ function ReviewFields({ invoice }: { invoice: InvoiceDetail }) {
   </Card>;
 }
 
+const sourceFieldLabels: Record<string, string> = {
+  invoice_number: "Invoice number",
+  invoice_date: "Invoice date",
+  "supplier.name": "Supplier name",
+  "buyer.name": "Buyer name",
+  "supplier.address": "Supplier address",
+  "buyer.address": "Buyer address",
+  "supplier.trn": "Supplier TRN",
+  "buyer.trn": "Buyer TRN",
+  subtotal_fils: "Subtotal",
+  total_vat_fils: "Total VAT",
+  grand_total_fils: "Grand total",
+};
+
+const sourceStatusLabels = {
+  corroborated: "OCR agrees with extracted value",
+  missing: "No extracted value to corroborate",
+  not_observed: "Extracted value not independently located",
+  conflict: "OCR found a different value",
+  ambiguous: "Multiple matching source lines",
+  low_confidence: "OCR score below threshold",
+} as const;
+
+const tableStatusLabels = {
+  corroborated: "Line-item table corroborated",
+  unsupported: "Table layout not supported",
+  conflict: "Line-item table differs",
+  low_confidence: "Table OCR score below threshold",
+} as const;
+
+function SourceEvidenceAudit({
+  evidence,
+  onLocate,
+}: {
+  evidence: SourceEvidence;
+  onLocate: (box: FieldBox) => void;
+}) {
+  const firstByField = new Map(evidence.first_pass.fields.map(item => [item.field_key, item]));
+  const retryLabels = {
+    not_needed_or_unsupported: "No retry required or layout unsupported",
+    budget_exhausted: "Retry not admitted: processing budget exhausted",
+    completed: "Targeted reread completed",
+    failed: "Targeted reread failed",
+  } as const;
+  const ocrErrorLabels = {
+    OCR_UNAVAILABLE: "Tesseract unavailable",
+    OCR_TIMEOUT: "Tesseract timed out",
+    OCR_INVALID_OUTPUT: "Tesseract returned invalid output",
+  } as const;
+  return (
+    <Card className="grid gap-3" aria-label="Independent OCR evidence">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-title font-extrabold">Independent OCR evidence</h2>
+        <StatusBadge
+          tone={evidence.final_pass.r2_ready ? "neutral" : "medium"}
+          label={evidence.final_pass.r2_ready ? "Source gate passed" : "Manual review required"}
+        />
+      </div>
+      <p className="text-support text-muted">
+        Tesseract independently checks the extracted fields against the original page. It does not decide whether the invoice is legally valid.
+      </p>
+      <div className="grid gap-1 text-support">
+        <p><span className="font-semibold">Line-item table:</span> {tableStatusLabels[evidence.final_pass.table_status]}</p>
+        <p><span className="font-semibold">OCR engine:</span> {evidence.ocr_error ? ocrErrorLabels[evidence.ocr_error] : "Available"}</p>
+        <p><span className="font-semibold">Processing calls:</span> {evidence.admitted_model_calls}</p>
+        <p><span className="font-semibold">Reread:</span> {retryLabels[evidence.retry_outcome]}</p>
+      </div>
+      <ul className="grid gap-3">
+        {evidence.final_pass.fields.map(field => {
+          const first = firstByField.get(field.field_key);
+          const changed = !!first && first.status !== field.status;
+          const sourceBox = field.box;
+          return (
+            <li key={field.field_key} className="grid min-w-0 gap-2 border-t border-divider pt-3 first:border-t-0 first:pt-0">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <p className="text-support font-bold">{sourceFieldLabels[field.field_key]}</p>
+                <StatusBadge
+                  tone={field.status === "corroborated" ? "neutral" : "medium"}
+                  label={sourceStatusLabels[field.status]}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-label text-muted">
+                <span>
+                  {field.confidence_pct !== null
+                    ? `Tesseract line score: ${field.confidence_pct.toFixed(0)}%`
+                    : "No unique OCR line score"}
+                </span>
+                {field.explicit_aed && <span>Currency marker corroborated: AED</span>}
+              </div>
+              {changed && first && (
+                <p className="text-label text-muted">
+                  First pass: {sourceStatusLabels[first.status]} · Final pass: {sourceStatusLabels[field.status]}
+                </p>
+              )}
+              {sourceBox && (
+                <Button variant="secondary" className="justify-self-start"
+                  onClick={() => onLocate(sourceBox)}>
+                  Locate source on page {sourceBox.page + 1}
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-label text-muted">
+        Tesseract line scores are OCR engine confidence scores, not calibrated probabilities. Missing or conflicting evidence is never presented as verified.
+      </p>
+    </Card>
+  );
+}
 function ReviewContent({ invoice }: { invoice: InvoiceDetail }) {
   const [pageIndex, setPageIndex] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
+  const [selectedSourceBox, setSelectedSourceBox] = useState<FieldBox | null>(null);
   const viewer = useRef<HTMLDivElement>(null);
   const effectivePage = Math.min(pageIndex, Math.max(0, (invoice.pages?.length ?? 1) - 1));
   const ready = invoice.status === "READY";
@@ -165,12 +276,22 @@ function ReviewContent({ invoice }: { invoice: InvoiceDetail }) {
       </div>
       {narration && <SaqrCallout key={invoice.id + ":" + narration.line} mood={invoiceMood(invoice)} line={narration.line} onSpeak={() => {
         const target = narration.focus;
-        if (target) { setPageIndex(target.page); setSelected(target.id); }
+        if (target) { setPageIndex(target.page); setSelected(target.id); setSelectedSourceBox(null); }
       }}/>}
       <div ref={viewer} className="min-w-0">
-        <CanonicalPageViewer invoice={invoice} pageIndex={effectivePage} selectedFinding={selected} onPage={index => { setPageIndex(index); setSelected(null); }} />
+        <CanonicalPageViewer invoice={invoice} pageIndex={effectivePage} selectedFinding={selected} selectedSourceBox={selectedSourceBox} onPage={index => {
+          setPageIndex(index); setSelected(null); setSelectedSourceBox(null);
+        }} />
       </div>
       {manual && <ReviewFields invoice={invoice} />}
+      {invoice.source_evidence && (
+        <SourceEvidenceAudit evidence={invoice.source_evidence} onLocate={box => {
+          setPageIndex(box.page);
+          setSelected(null);
+          setSelectedSourceBox(box);
+          viewer.current?.scrollIntoView({ block: "start", behavior: "auto" });
+        }} />
+      )}
       <section aria-labelledby="findings-title" className="grid min-w-0 gap-3">
         <h2 id="findings-title" className="text-title font-extrabold">Findings</h2>
         {ready && invoice.findings.length ? invoice.findings.map((finding, index) => {
@@ -178,7 +299,7 @@ function ReviewContent({ invoice }: { invoice: InvoiceDetail }) {
           const canLocate = target !== null && !!invoice.pages?.some(page => page.page_index === target) && finding.field_key !== null;
           const investigation = (invoice.investigations ?? []).find(item => item.finding_id === finding.id);
           return <FindingCard key={finding.id} finding={finding} index={index} canLocate={canLocate} investigation={investigation} locate={() => {
-            if (target !== null) { setPageIndex(target); setSelected(finding.id); viewer.current?.scrollIntoView({ block: "start", behavior: "auto" }); }
+            if (target !== null) { setPageIndex(target); setSelected(finding.id); setSelectedSourceBox(null); viewer.current?.scrollIntoView({ block: "start", behavior: "auto" }); }
           }} />;
         }) : <Card><p className="text-support text-muted">{ready ? "No findings were returned for this invoice." : "Verified findings are not available."}</p></Card>}
       </section>
