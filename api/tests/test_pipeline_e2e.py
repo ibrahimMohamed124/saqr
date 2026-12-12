@@ -191,6 +191,16 @@ def test_full_pipeline_investigator_and_bilingual_report(env: Env) -> None:
         for invoice in invoices:
             attempt = session.get(ProcessingAttempt, invoice.current_attempt_id)
             assert attempt is not None and attempt.status is ProcessingAttemptStatus.SUCCEEDED
+            processing_data = invoice.extracted_data_json["processing"]
+            assert processing_data["attempt_id"] == str(invoice.current_attempt_id)
+            source_evidence = processing_data["source_evidence"]
+            assert source_evidence["policy_version"] == "r2-source-gate-v1"
+            assert source_evidence["final_pass"]["r2_ready"] is (
+                invoice.status is InvoiceStatus.READY
+            )
+            assert source_evidence["admitted_model_calls"] in (1, 2)
+            assert "raw_ocr_text" not in source_evidence
+            assert "provider_response" not in source_evidence
             findings = list(
                 session.scalars(
                     select(InvoiceFinding).where(InvoiceFinding.invoice_id == invoice.id)
