@@ -22,7 +22,7 @@ from app.core.errors import (
 from app.db.session import get_session
 from app.models.batch import Batch
 from app.models.client import Client
-from app.models.enums import BatchStatus, InvoiceStatus, ProcessingAttemptStatus
+from app.models.enums import BatchStatus, InvoiceStatus
 from app.models.invoice import Invoice, InvoicePage, ProcessingAttempt
 from app.schemas.batch import (
     BatchCreate,
