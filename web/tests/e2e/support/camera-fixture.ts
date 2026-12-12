@@ -21,9 +21,11 @@ export async function installCameraFixture(page: Page, mode: "live" | "denied" |
           if (mode === "denied") throw new DOMException("Permission denied", "NotAllowedError");
           const canvas = document.createElement("canvas");
           canvas.width = 640; canvas.height = 480;
-          // Keep the synthetic source renderable in WebKit, without affecting layout.
+          // Keep the synthetic source composited at its native frame size in WebKit.
+          // It is fixed, nearly transparent, and ignores pointer events, so it cannot
+          // affect layout or interfere with scanner interactions.
           canvas.setAttribute("aria-hidden", "true");
-          canvas.style.cssText = "position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:.01;pointer-events:none";
+          canvas.style.cssText = "position:fixed;left:0;top:0;width:640px;height:480px;opacity:.01;pointer-events:none;z-index:2147483647";
           document.body.append(canvas);
           const context = canvas.getContext("2d");
           if (!context) { canvas.remove(); throw new Error("Synthetic canvas unavailable"); }
