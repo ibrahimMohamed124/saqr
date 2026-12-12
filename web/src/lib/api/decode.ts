@@ -1,4 +1,4 @@
-import { pageMimeTypes, batchStatuses, invoiceStatuses, MAX_BATCH_INVOICES, type Batch, type Client, type ClientReport, type FieldBox, type Finding, type InvoiceDetail, type InvoicePage, type InvoiceStatus, type InvoiceSummary, type UploadReceipt, type ReportEvent } from "./contracts";
+import { pageMimeTypes, batchStatuses, invoiceStatuses, MAX_BATCH_INVOICES, type Batch, type Client, type ClientReport, type FieldBox, type Finding, type InvoiceDetail, type SourceEvidence, type SourceEvidencePass, type SourceFieldEvidence, type InvoicePage, type InvoiceStatus, type InvoiceSummary, type UploadReceipt, type ReportEvent } from "./contracts";
 
 export class ContractError extends Error {
   constructor(field: string) { super("Invalid API response: " + field); this.name = "ContractError"; }
@@ -78,7 +78,16 @@ function box(v: unknown): FieldBox | null {
     const [x, y, width, height] = coords as number[];
     if (width <= 0 || height <= 0 || x + width > 1 || y + height > 1) return null;
     const field = o.field_key === undefined ? undefined : string(o.field_key);
-    return { page: integer(o.page), x, y, width, height, ...(field === undefined ? {} : { field_key: field }) };
+    const confidence = o.confidence === undefined ? undefined
+      : o.confidence === null ? null
+      : typeof o.confidence === "number" && Number.isFinite(o.confidence) && o.confidence >= 0 && o.confidence <= 1
+        ? o.confidence : null;
+    if (o.confidence !== undefined && o.confidence !== null && confidence === null) return null;
+    return {
+      page: integer(o.page), x, y, width, height,
+      ...(field === undefined ? {} : { field_key: field }),
+      ...(confidence === undefined ? {} : { confidence }),
+    };
   } catch (error) { if (error instanceof ContractError) return null; throw error; }
 }
 function finding(v: unknown, pages?: InvoicePage[]): Finding {
@@ -99,6 +108,82 @@ function finding(v: unknown, pages?: InvoicePage[]): Finding {
     ...(typeof o.ruleset_version === "string" ? { ruleset_version: o.ruleset_version } : {}),
   };
 }
+function sourceField(v: unknown): SourceFieldEvidence {
+  const o = object(v);
+  const field_key = oneOf(o.field_key, [
+    "invoice_number", "invoice_date", "supplier.name", "buyer.name",
+    "supplier.address", "buyer.address", "supplier.trn", "buyer.trn",
+    "subtotal_fils", "total_vat_fils", "grand_total_fils",
+  ]);
+  const status = oneOf(o.status, [
+    "corroborated", "missing", "not_observed", "conflict", "ambiguous", "low_confidence",
+  ]);
+  const confidence_pct = o.confidence_pct === null ? null
+    : typeof o.confidence_pct === "number" && Number.isFinite(o.confidence_pct)
+        && o.confidence_pct >= 0 && o.confidence_pct <= 100
+      ? o.confidence_pct : (() => { throw new ContractError("source confidence"); })();
+  if (typeof o.explicit_aed !== "boolean") throw new ContractError("source currency evidence");
+  const boxValue = o.box === null ? null : box(o.box);
+  if (o.box !== null && boxValue === null) throw new ContractError("source geometry");
+  if (boxValue && boxValue.field_key !== field_key) throw new ContractError("source geometry field");
+  if (status === "corroborated") {
+    if (!boxValue || confidence_pct === null || boxValue.confidence === null
+        || Math.abs(boxValue.confidence * 100 - confidence_pct) > 0.01) {
+      throw new ContractError("corroborated source evidence");
+    }
+  } else if (boxValue !== null) {
+    throw new ContractError("unverified source geometry");
+  }
+  if (o.explicit_aed && !["subtotal_fils", "total_vat_fils", "grand_total_fils"].includes(field_key)) {
+    throw new ContractError("source currency field");
+  }
+  return { field_key, status, confidence_pct, explicit_aed: o.explicit_aed, box: boxValue };
+}
+
+function sourcePass(v: unknown): SourceEvidencePass {
+  const o = object(v);
+  const policy_version = oneOf(o.policy_version, ["r2-source-gate-v1"]);
+  if (typeof o.r2_ready !== "boolean") throw new ContractError("source readiness");
+  const fields = array(o.fields, sourceField);
+  if (fields.length > 20 || new Set(fields.map(item => item.field_key)).size !== fields.length) {
+    throw new ContractError("source field uniqueness");
+  }
+  return {
+    policy_version,
+    r2_ready: o.r2_ready,
+    fields,
+    table_status: oneOf(o.table_status, ["corroborated", "unsupported", "conflict", "low_confidence"]),
+  };
+}
+
+function sourceEvidence(v: unknown): SourceEvidence | null {
+  if (v == null) return null;
+  const o = object(v);
+  const policy_version = oneOf(o.policy_version, ["r2-source-gate-v1"]);
+  const first_pass = sourcePass(o.first_pass);
+  const final_pass = sourcePass(o.final_pass);
+  if (first_pass.policy_version !== policy_version || final_pass.policy_version !== policy_version) {
+    throw new ContractError("source policy version mismatch");
+  }
+  const ocr_error = o.ocr_error === null ? null : oneOf(o.ocr_error, [
+    "OCR_UNAVAILABLE", "OCR_TIMEOUT", "OCR_INVALID_OUTPUT",
+  ]);
+  const admitted_model_calls = integer(o.admitted_model_calls);
+  if (admitted_model_calls !== 1 && admitted_model_calls !== 2) {
+    throw new ContractError("source model call count");
+  }
+  return {
+    policy_version,
+    first_pass,
+    final_pass,
+    ocr_error,
+    admitted_model_calls,
+    retry_outcome: oneOf(o.retry_outcome, [
+      "not_needed_or_unsupported", "budget_exhausted", "completed", "failed",
+    ]),
+  };
+}
+
 export function decodeInvoice(v: unknown): InvoiceDetail {
   const o = object(v), id = string(o.id);
   const batchId = o.batch_id === undefined ? undefined : string(o.batch_id);
@@ -115,6 +200,7 @@ export function decodeInvoice(v: unknown): InvoiceDetail {
   const s = o.saqr == null ? null : object(o.saqr);
   return {
     id, status: status(o.status), extraction: o.extraction === null ? null : object(o.extraction), findings,
+    source_evidence: sourceEvidence(o.source_evidence),
     ...(batchId === undefined ? {} : { batch_id: batchId }),
     ...(o.invoice_number === undefined ? {} : { invoice_number: nullable(o.invoice_number) }),
     ...(pages === undefined ? {} : { pages }),
