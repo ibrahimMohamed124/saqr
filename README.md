@@ -44,7 +44,7 @@ A user can capture or upload invoices, follow batch processing, inspect findings
 - **Keep findings tied to evidence.** Invoice pages are stored as canonical page images. Confirmed evidence can be highlighted on the matching page; uncertain geometry is omitted rather than guessed.
 - **Run deterministic VAT checks.** The configured R1–R4 rules cover required invoice details, VAT arithmetic, supporting check-record presence, and possible duplicate invoices.
 - **Offer an opt-in scan preview.** The live camera preview can send occasional frames to the development API for preliminary OCR/arithmetic hints. It is not a completed invoice audit and does not create persisted findings.
-- **Explain verified findings.** The Investigator runtime is bounded and finding-scoped. It is disabled by default and cannot change rule outcomes, invoice fields, or financial totals.
+- **Explain verified findings.** The bounded Investigator is optional and disabled by default. For explicitly enabled, non-demo runs, the invoice detail API exposes only the current-attempt recommendation after semantic verification, plus redacted tool names, outcomes and durations. Unverified candidates and raw model/tool content remain private; the Investigator cannot change rule outcomes, invoice fields or financial totals.
 - **Prepare client summaries.** The report API produces deterministic English and Arabic summaries from current, persisted batch facts. Report versions are tied to a source fingerprint so stale content can be rejected.
 
 The current report implementation is deliberately conservative: supplier notes are withheld until the reporting policy is approved. Report events such as opening or copying a summary are local-action records, not proof that a message was delivered.
@@ -82,7 +82,7 @@ This is a high-level view of the repository's processing boundaries. The Investi
 | PostgreSQL models, migrations, private file storage and canonical pages | Backend implementation present; data APIs are not tenant-authorized |
 | Processing attempts, retry/recovery path and eight-invoice synthetic demo batch | Backend MVP implementation present; a bounded lifespan dispatcher runs up to the configured concurrency (default 2, maximum 8). FastAPI BackgroundTasks only wake it. Run one API worker; this is not a durable external queue. |
 | R1–R4 checks and risk aggregation | Implemented as provisional, versioned engineering fixtures; not an approved FTA ruleset |
-| Investigator runtime and guarded recommendations | Runtime and guards are present; disabled by default, with real evidence-source integrations unavailable |
+| Investigator runtime, guards and read-only audit trail | Verified EN/AR recommendations and redacted current-attempt tool activity can be shown; disabled by default, with real evidence-source integrations unavailable |
 | Client report API | Current-version, source-fingerprinted EN/AR summaries are implemented; supplier notes remain withheld and final policy/integration validation is pending |
 | Production authentication and tenant isolation | Not implemented; production data routes fail closed rather than exposing unauthenticated data |
 
