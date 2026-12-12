@@ -186,11 +186,15 @@ describe("independent source evidence contract", () => {
 
   it("rejects a source box for another field or a mismatched OCR score", () => {
     const wrongField = sourceEvidence();
-    wrongField.final_pass.fields[0].box.field_key = "supplier.trn";
+    const fieldBox = wrongField.final_pass.fields[0].box;
+    if (!fieldBox) throw new Error("Expected corroborated source box");
+    fieldBox.field_key = "supplier.trn";
     expect(() => decodeInvoice({ ...detail(), source_evidence: wrongField })).toThrow(ContractError);
 
     const wrongScore = sourceEvidence();
-    wrongScore.final_pass.fields[0].box.confidence = .5;
+    const scoreBox = wrongScore.final_pass.fields[0].box;
+    if (!scoreBox) throw new Error("Expected corroborated source box");
+    scoreBox.confidence = .5;
     expect(() => decodeInvoice({ ...detail(), source_evidence: wrongScore })).toThrow(ContractError);
   });
 
