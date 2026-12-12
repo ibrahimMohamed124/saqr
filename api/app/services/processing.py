@@ -542,6 +542,7 @@ def _persist_success(
                         "final_pass": _assessment_payload(assessment),
                         "ocr_error": reliability_result.ocr_error,
                         "admitted_model_calls": reliability_result.admitted_calls,
+                        "retry_outcome": reliability_result.retry_outcome,
                     }
                     if reliability_result is not None
                     else None
