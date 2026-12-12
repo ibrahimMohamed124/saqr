@@ -1,6 +1,6 @@
 # B.06 — Investigator integration readiness
 
-Owner Roxy. Base canonical main 08f65b2. Status: In review; independent CI pending. No path overlap with active fork features or Ibrahim I.04/I.05 at preflight. Independent fork PR; no worker, model, migration, API, report, shared PLAN or CI edit.
+Owner Roxy. Base canonical main. Status: Implemented and exercised through the deterministic-mock PostgreSQL pipeline test and current passing CI. Real EvidenceSource adapters remain unavailable; authenticated production lookups and live-provider acceptance are still blocked. No path overlap with active fork features or Ibrahim I.04/I.05 at preflight. Independent fork PR; no worker, model, migration, API, report, shared PLAN or CI edit.
 
 Observed backend findings persist rule_id, field_key, message_template_id, evidence_json, ruleset_version, status. Existing investigator requires a scoped FindingContext, EvidenceSource, explicit shared ExecutionBudget and checkpoint sink. Existing semantic guard supports VAT total mismatch, verified missing details, record missing, possible duplicate. R1 backend extraction gap explicitly does NOT prove source absence; never map it to "missing" or send correction request. Subtotal/grand mismatch cannot be mapped to VAT template. 
 
