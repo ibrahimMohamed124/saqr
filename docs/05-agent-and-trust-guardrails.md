@@ -170,7 +170,7 @@ Persist:
 - rule-set identifier and fact references needed to reproduce the result;
 - client-report template identity, language, and generation timestamp where report reproducibility is required.
 
-P1 trace UI may poll or stream the stored trace. The trace is an explanation of actual tool activity; never fabricate tool calls or results for a more impressive demo.
+The invoice detail read model now returns a bounded audit projection for the current processing attempt. It exposes recommendation text only when the stored run is SUCCEEDED and `recommendation_verified` is true, with the EN/AR templates and guard version. For unverified/fallback/failed runs it suppresses candidate text and action. Tool activity is limited to the tool name, allowlisted outcome and duration; prompts, raw arguments/results, fact IDs and provider payloads remain private. The frontend displays this projection beside the matching finding. It is read-only and does not grant report eligibility or supplier-note permission. The Investigator remains disabled by default; real evidence-source adapters and a live-provider demonstration are still pending.
 
 ## Voice safety (P1)
 
