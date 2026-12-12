@@ -29,7 +29,7 @@ export function makeDemoInvoice(id: string, index: number): { summary: InvoiceSu
     ruleset_version: "demo-v1",
   }] : [];
   const summary: InvoiceSummary = { id, invoice_number: scenario.number, status, risk_level: scenario.risk === "CLEAR" ? null : scenario.risk, input_vat_fils: scenario.vat, ...(status === "FAILED" ? { retryable: true } : {}) };
-  return { summary, detail: { id, status, invoice_number: scenario.number, pages: demoPages(index), extraction: null, findings, saqr: status !== "READY" ? null : { mood: scenario.risk === "HIGH" ? "alarmed" : scenario.risk === "MEDIUM" ? "suspicious" : "calm", line: findings[0]?.message ?? "Synthetic example: no review flags.", line_verified: true, finding_id: findings[0]?.id ?? null } } };
+  return { summary, detail: { id, status, invoice_number: scenario.number, pages: demoPages(index), extraction: null, findings, investigations: [], saqr: status !== "READY" ? null : { mood: scenario.risk === "HIGH" ? "alarmed" : scenario.risk === "MEDIUM" ? "suspicious" : "calm", line: findings[0]?.message ?? "Synthetic example: no review flags.", line_verified: true, finding_id: findings[0]?.id ?? null } } };
 }
 
 

@@ -1,0 +1,15 @@
+# Keep text files stable across Windows, macOS and Linux checkouts.
+* text=auto eol=lf
+
+# Preserve binary assets without line-ending conversion.
+*.avif binary
+*.gif binary
+*.ico binary
+*.jpeg binary
+*.jpg binary
+*.pdf binary
+*.png binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.zip binary

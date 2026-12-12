@@ -76,8 +76,11 @@ def ident(
 
 
 # ---- ruleset ----
-def test_ruleset_is_provisional_fixture() -> None:
+def test_ruleset_is_provisional_fixture_and_not_an_approved_fta_policy() -> None:
     assert RS.status == "provisional" and RS.version.startswith("demo-provisional")
+    assert RS.required_details.source_ref == "PENDING_FTA_LEGAL_REVIEW"
+    assert RS.check_record.source_ref == "PENDING_FTA_LEGAL_REVIEW"
+    assert RS.check_record.threshold_fils == 1_000_000  # engineering fixture, not legal approval
 
 
 @pytest.mark.parametrize(
