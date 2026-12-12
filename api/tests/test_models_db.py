@@ -4,6 +4,7 @@ Each test runs in a throw-away schema so it never touches real data. CI provides
 locally run `docker compose up -d db` from the repository root first.
 """
 
+import time
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -65,6 +66,40 @@ def make_invoice(s: Session, **kw: object) -> Invoice:
     s.add_all([client, batch, invoice])
     s.flush()
     return invoice
+
+
+def wait_for_attempts_to_finish(
+    session: Session, attempt_ids: list[uuid.UUID], *, timeout_seconds: float = 60
+) -> list[ProcessingAttempt]:
+    """Wait for dispatcher-owned workers without assuming response-time completion."""
+    from app.models.enums import ProcessingAttemptStatus
+
+    expected_ids = set(attempt_ids)
+    deadline = time.monotonic() + timeout_seconds
+    terminal = {
+        ProcessingAttemptStatus.SUCCEEDED,
+        ProcessingAttemptStatus.FAILED,
+        ProcessingAttemptStatus.SUPERSEDED,
+    }
+    while True:
+        session.expire_all()
+        attempts = list(
+            session.scalars(
+                select(ProcessingAttempt)
+                .where(ProcessingAttempt.id.in_(expected_ids))
+                .order_by(ProcessingAttempt.queued_at, ProcessingAttempt.id)
+            )
+        ) if expected_ids else []
+        if len(attempts) == len(expected_ids) and all(
+            attempt.status in terminal for attempt in attempts
+        ):
+            return attempts
+        if time.monotonic() >= deadline:
+            states = {str(attempt.id): attempt.status.value for attempt in attempts}
+            raise AssertionError(
+                f"Dispatcher did not finish queued attempts within {timeout_seconds}s: {states}"
+            )
+        time.sleep(0.05)
 
 
 def test_null_input_vat_round_trips_as_null_not_zero(session: Session) -> None:
@@ -1037,10 +1072,11 @@ def test_retry_endpoint_reuses_invoice_and_links_next_attempt(
     try:
         with TestClient(app) as http:
             response = http.post(f"/api/v1/invoices/{invoice_id}/retry")
-        assert response.status_code == 202
-        payload = response.json()
-        assert payload["id"] == str(invoice_id)
-        assert payload["attempt_number"] == 2
+            assert response.status_code == 202
+            payload = response.json()
+            assert payload["id"] == str(invoice_id)
+            assert payload["attempt_number"] == 2
+            wait_for_attempts_to_finish(session, [uuid.UUID(payload["attempt_id"])])
 
         session.expire_all()
         stored_invoice = session.get(Invoice, invoice_id)
@@ -1110,6 +1146,15 @@ def test_demo_seed_runs_pipeline_once_and_replays_stable_invoice_ids(
             assert first_payload["accepted"] == 8
             assert first_payload["replayed"] is False
             ids_before = {item["id"] for item in first_payload["invoices"]}
+            session.expire_all()
+            seeded_attempt_ids = list(
+                session.scalars(
+                    select(ProcessingAttempt.id)
+                    .join(Invoice, Invoice.id == ProcessingAttempt.invoice_id)
+                    .where(Invoice.batch_id == batch_id)
+                )
+            )
+            wait_for_attempts_to_finish(session, seeded_attempt_ids)
 
             session.expire_all()
             assert (
@@ -1292,6 +1337,17 @@ def test_stale_queued_attempt_discovery_selects_only_current_old_attempts(
     session.flush()
     old_invoice.current_attempt_id = old_attempt.id
 
+    second_old_invoice = make_invoice(session)
+    second_old_attempt = ProcessingAttempt(
+        invoice_id=second_old_invoice.id,
+        attempt_number=1,
+        status=ProcessingAttemptStatus.QUEUED,
+        queued_at=now - timedelta(minutes=1),
+    )
+    session.add(second_old_attempt)
+    session.flush()
+    second_old_invoice.current_attempt_id = second_old_attempt.id
+
     fresh_invoice = make_invoice(session)
     fresh_attempt = ProcessingAttempt(
         invoice_id=fresh_invoice.id,
@@ -1324,7 +1380,13 @@ def test_stale_queued_attempt_discovery_selects_only_current_old_attempts(
     )
 
     found = processing.find_stale_queued_attempts(now=now)
-    assert found == [(old_invoice.id, old_attempt.id)]
+    assert found == [
+        (old_invoice.id, old_attempt.id),
+        (second_old_invoice.id, second_old_attempt.id),
+    ]
+    # The dispatcher can fetch only as much work as there are free execution slots.
+    assert processing.find_stale_queued_attempts(now=now, limit=1) == found[:1]
+    assert processing.find_stale_queued_attempts(now=now, limit=0) == []
 
 
 def test_client_processing_lock_serializes_r4_candidate_windows(session: Session) -> None:
@@ -1435,6 +1497,15 @@ def test_demo_processing_recovery_retry_check_record_and_rollup_integration(
             invoice_ids = {item["id"] for item in seeded_payload["invoices"]}
 
             session.expire_all()
+            initial_attempt_ids = list(
+                session.scalars(
+                    select(ProcessingAttempt.id)
+                    .join(Invoice, Invoice.id == ProcessingAttempt.invoice_id)
+                    .where(Invoice.batch_id == batch_id)
+                )
+            )
+            wait_for_attempts_to_finish(session, initial_attempt_ids)
+            session.expire_all()
             invoices = list(session.scalars(select(Invoice).where(Invoice.batch_id == batch_id)))
             assert len(invoices) == 8
             by_fixture = {invoice.fixture_id: invoice for invoice in invoices}
@@ -1519,6 +1590,10 @@ def test_demo_processing_recovery_retry_check_record_and_rollup_integration(
 
             session.expire_all()
             large_invoice = session.get(Invoice, large_invoice.id)
+            assert large_invoice is not None and large_invoice.current_attempt_id is not None
+            wait_for_attempts_to_finish(session, [large_invoice.current_attempt_id])
+            session.expire_all()
+            large_invoice = session.get(Invoice, large_invoice.id)
             assert large_invoice is not None
             large_attempts = list(
                 session.scalars(
@@ -1580,6 +1655,9 @@ def test_demo_processing_recovery_retry_check_record_and_rollup_integration(
             assert retry_response.status_code == 202
             assert retry_response.json()["id"] == str(retry_invoice.id)
             assert retry_response.json()["attempt_number"] == 2
+            wait_for_attempts_to_finish(
+                session, [uuid.UUID(retry_response.json()["attempt_id"])]
+            )
 
             session.expire_all()
             retry_invoice = session.get(Invoice, retry_invoice.id)

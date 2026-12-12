@@ -1,7 +1,7 @@
 # I.07 — Upload, queue and repository hardening
 
 - Task IDs / owner / priority: I.07 / Ibrahim / P0 reliability; production blockers tracked separately.
-- Status: Planning
+- Status: In Progress
 - Base / working branch / PR: `e56d550d24805a0f75cd3c9b87c4dc56ef7321d0` / `fix/upload-and-runtime-hardening` / pending
 - Last verified checkpoint: Clean isolated worktree created from canonical `main`; source ZIP retained unchanged.
 
@@ -41,12 +41,16 @@ Dependencies/open decisions: The repo currently has no authentication or tenant 
 ## Execution checklist
 
 - [x] Context and plan recorded before functional edits
-- [ ] Implement and add relevant tests
-- [ ] Run applicable checks and inspect diff
-- [ ] Update owning docs
-- [ ] Record evidence and independent review or gap
+- [x] Implement and add relevant tests
+- [x] Run focused checks and inspect diff; full-suite checks are environment-blocked
+- [x] Update owning docs
+- [x] Record available validation evidence and remaining environment / product blockers
 - [ ] Open scoped PR and reconcile master status from actual GitHub state
 
 ## Validation and handoff
 
-Not yet implemented. Full clone/fetch is unavailable in the execution container; the supplied Git worktree is based on canonical SHA `e56d550d24805a0f75cd3c9b87c4dc56ef7321d0`, which was independently confirmed against GitHub. Open upstream PRs were inspected through GitHub and none currently target these backend/upload/queue paths; related frontend ownership still requires Roxy review. The collaboration script's network-backed fetch cannot run here; the local-base merge simulation is a limited preflight, not fresh-upstream proof.
+Implementation is present in the isolated feature worktree. The focused API suite passed **89 tests** (`test_processing_dispatcher.py`, `test_rules.py`, `test_upload_files.py`, `test_processing.py`, and `test_report_contract.py`); `compileall` passed for `api/app` and `api/tests`; an isolated strict TypeScript check passed for `upload-pipeline.ts`; `git diff --check` passed; and tracked text files were verified as LF with binary assets excluded from conversion.
+
+The full repository gates could not be completed in this container. The installed FastAPI is 0.128.2 while this project requires >=0.165.0 (the app uses the newer `max_body_size` route option); the environment has no psycopg driver or PostgreSQL server, no local `web/node_modules`, and npm offline installation cannot resolve uncached packages. Thus PostgreSQL/API route integration tests, the full frontend Vitest/ESLint/build suite, `ruff`, and `mypy` are **not verified** here. A broader pytest attempt reached environment errors from those missing/mismatched dependencies; those failures are not reported as product-code passes.
+
+The source ZIP remains untouched. The worktree is based on canonical `main` at `e56d550d24805a0f75cd3c9b87c4dc56ef7321d0`. Container Git cannot resolve `github.com`, so remote push and PR creation still require a successful authenticated network path. Production authentication/tenant isolation and FTA/legal ruleset approval remain explicit release blockers; the existing production fail-closed guard is retained and tested, not weakened.

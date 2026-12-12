@@ -36,7 +36,7 @@ from app.schemas.uploads import CheckRecordReceipt
 from app.services.private_storage import PrivateFileStorage
 from app.services.processing import (
     is_invoice_retryable,
-    process_invoice_attempt,
+    notify_queued_attempts,
     queue_invoice_attempt,
     queue_invoice_reprocessing,
     recover_stale_attempts,
@@ -333,7 +333,6 @@ async def upload_check_record(
     storage = PrivateFileStorage(settings.upload_dir)
     prepared: PreparedCheckRecordUpload | None = None
     promoted = False
-    queued_attempt_id: uuid.UUID | None = None
     try:
         prepared_upload = await prepare_check_record_upload(
             file,
@@ -344,7 +343,7 @@ async def upload_check_record(
         prepared = prepared_upload
 
         def persist_check_record() -> CheckRecordReceipt:
-            nonlocal promoted, queued_attempt_id
+            nonlocal promoted
             with session.begin():
                 invoice = session.scalar(
                     select(Invoice).where(Invoice.id == invoice_id).with_for_update()
@@ -367,14 +366,12 @@ async def upload_check_record(
                 promoted = True
                 # Keep refresh/serialization inside the transaction. If either fails,
                 # the DB row rolls back and the promoted file is removed by the caller.
-                queued_attempt = queue_invoice_reprocessing(session, invoice)
-                queued_attempt_id = queued_attempt.id
+                queue_invoice_reprocessing(session, invoice)
                 session.refresh(record)
                 return CheckRecordReceipt.model_validate(record)
 
         receipt = await run_in_threadpool(persist_check_record)
-        if queued_attempt_id is not None:
-            background_tasks.add_task(process_invoice_attempt, invoice_id, queued_attempt_id)
+        background_tasks.add_task(notify_queued_attempts)
         return receipt
     except ApiError:
         if promoted and prepared is not None:
@@ -436,5 +433,5 @@ def retry_invoice(
             attempt_number=attempt.attempt_number,
         )
 
-    background_tasks.add_task(process_invoice_attempt, invoice_id, attempt.id)
+    background_tasks.add_task(notify_queued_attempts)
     return receipt
