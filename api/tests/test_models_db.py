@@ -1531,7 +1531,13 @@ def test_demo_processing_recovery_retry_check_record_and_rollup_integration(
                 == 0
             )
 
-            # Initial deterministic processing discovers the later duplicate in each pair.
+            # Concurrent workers can finish either member first. R4 must flag exactly one
+            # member of each identical pair on the initial pass, with evidence pointing to
+            # its counterpart, regardless of worker completion order.
+            duplicate_pairs = (
+                ("demo-001-clean", "demo-002-duplicate"),
+                ("demo-003-large-purchase", "demo-008-large-duplicate"),
+            )
             initial_r4 = list(
                 session.scalars(
                     select(InvoiceFinding)
@@ -1544,10 +1550,25 @@ def test_demo_processing_recovery_retry_check_record_and_rollup_integration(
                 )
             )
             assert len(initial_r4) == 2
-            assert {
-                session.get(Invoice, finding.invoice_id).fixture_id  # type: ignore[union-attr]
-                for finding in initial_r4
-            } == {"demo-002-duplicate", "demo-008-large-duplicate"}
+            initial_r4_fixture_ids: set[str] = set()
+            for finding in initial_r4:
+                subject = session.get(Invoice, finding.invoice_id)
+                assert subject is not None and subject.fixture_id is not None
+                candidates = finding.evidence_json["candidates"]
+                assert len(candidates) == 1
+                candidate = session.get(Invoice, uuid.UUID(candidates[0]["candidate_invoice_id"]))
+                assert candidate is not None and candidate.fixture_id is not None
+                assert any(
+                    {subject.fixture_id, candidate.fixture_id} == set(pair)
+                    for pair in duplicate_pairs
+                )
+                initial_r4_fixture_ids.add(subject.fixture_id)
+
+            assert len(initial_r4_fixture_ids) == 2
+            assert all(
+                len(initial_r4_fixture_ids.intersection(pair)) == 1
+                for pair in duplicate_pairs
+            )
 
             replay = http.post(f"/api/v1/batches/{batch_id}/demo")
             assert replay.status_code == 200
@@ -1563,9 +1584,15 @@ def test_demo_processing_recovery_retry_check_record_and_rollup_integration(
                 == 8
             )
 
-            # 2. Add a persisted R3 supporting record. The endpoint must supersede attempt 1,
-            # queue attempt 2 and execute it after the CheckRecord transaction commits.
-            large_invoice = by_fixture["demo-003-large-purchase"]
+            # 2. Add a persisted R3 supporting record to the unflagged member of the large
+            # duplicate pair. Whichever member finished first, this reprocessing should now
+            # discover its counterpart and leave both invoices with R4 evidence.
+            large_pair = duplicate_pairs[1]
+            large_fixture_id = next(
+                fixture_id for fixture_id in large_pair
+                if fixture_id not in initial_r4_fixture_ids
+            )
+            large_invoice = by_fixture[large_fixture_id]
             support_image = Image.new("RGB", (600, 400), "white")
             support_draw = ImageDraw.Draw(support_image)
             support_draw.text((40, 40), "SYNTHETIC R3 CHECK RECORD", fill="black")
@@ -1676,9 +1703,15 @@ def test_demo_processing_recovery_retry_check_record_and_rollup_integration(
             assert retry_attempts[1].retry_of_id == retry_attempts[0].id
             assert retry_invoice.status is InvoiceStatus.READY
 
-            # 4. Persist a stale QUEUED attempt without scheduling any request BackgroundTask.
-            # The already-running FastAPI lifespan dispatcher must discover and execute it.
-            duplicate_invoice = by_fixture["demo-001-clean"]
+            # 4. Persist a stale QUEUED attempt for the unflagged member of the small duplicate
+            # pair. The lifespan dispatcher must rediscover it, and the rerun must record the
+            # reciprocal R4 relationship.
+            small_pair = duplicate_pairs[0]
+            small_fixture_id = next(
+                fixture_id for fixture_id in small_pair
+                if fixture_id not in initial_r4_fixture_ids
+            )
+            duplicate_invoice = by_fixture[small_fixture_id]
             queued_attempt = processing.queue_invoice_reprocessing(session, duplicate_invoice)
             queued_attempt.queued_at = datetime.now(UTC) - timedelta(minutes=5)
             queued_attempt_id = queued_attempt.id
@@ -1715,8 +1748,8 @@ def test_demo_processing_recovery_retry_check_record_and_rollup_integration(
                 ProcessingAttemptStatus.SUCCEEDED,
             ]
 
-            # 5. The reprocessed first member of each duplicate pair now sees its retained
-            # counterpart. Both sides of both pairs must have persisted evidence and findings.
+            # 5. Each pair now has both sides processed after its counterpart was retained:
+            # one initial finding plus one reciprocal finding from the targeted reprocessing.
             session.expire_all()
             final_invoices = list(
                 session.scalars(select(Invoice).where(Invoice.batch_id == batch_id))
