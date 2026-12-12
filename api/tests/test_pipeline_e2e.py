@@ -196,6 +196,10 @@ def test_full_pipeline_investigator_and_bilingual_report(env: Env) -> None:
             assert processing_data["attempt_id"] == str(invoice.current_attempt_id)
             source_evidence = processing_data["source_evidence"]
             assert source_evidence["policy_version"] == "r2-source-gate-v1"
+            assert source_evidence["final_pass"]["table_status"] in (
+                "corroborated", "unsupported", "conflict", "low_confidence",
+            )
+            assert "table" not in source_evidence["final_pass"]
             assert source_evidence["final_pass"]["r2_ready"] is (
                 invoice.status is InvoiceStatus.READY
             )
