@@ -33,7 +33,7 @@ It does not decide whether the finding exists and cannot edit validated invoice 
 
 ## On-demand Context Retrieval
 
-Task B.01 — initial runtime implemented in `app/agent/investigator.py` and `app/agent/tools.py` (pending PR validation and worker integration). The worker supplies a preselected verified finding context; the loop uses compact scoped fact projections and bounded on-demand read-only interfaces. Concrete authenticated database/source/calculator adapters, token measurements and B.03/B.04 production integration remain open. See [runtime plan](plans/tasks/A.04-investigator-runtime.md).
+Task B.01 runtime is integrated with the processing worker. The default per-finding evidence source exposes only the persisted deterministic VAT recomputation for the exact current R2 finding through `vat_calculator`; it does not accept model-supplied operands or run a second arithmetic implementation. Supplier lookup, similar-invoice retrieval and legal-source lookup remain explicitly unavailable until trusted, authorized sources exist. The Investigator remains opt-in and disabled by default. Provider/token measurement and production authorization remain open. See [runtime plan](plans/tasks/A.04-investigator-runtime.md).
 
 - Separate persistent application state and audit trace from model context. Construct a typed, finding-scoped initial context containing the task, relevant verified invoice fields, rule result, allowed fact references and necessary constraints. Do not send the full batch, raw OCR dump or unrelated investigation history by default.
 - Retrieve additional evidence only when needed through the existing typed read-only tools. The server binds client/batch scope and checks access; the model cannot expand it. Preserve the existing maximum of five tool calls per finding.
@@ -42,6 +42,13 @@ Task B.01 — initial runtime implemented in `app/agent/investigator.py` and `ap
 - Maintain the original ordered trace under the existing redaction policy independently of the model-facing context. Any numeric evidence admitted from tools must be server-verified and eligible under the existing number guard; retrieval must not bypass rule outcomes or reporting boundaries.
 
 Acceptance tests: inspect actual model requests using synthetic fixtures; ensure unrelated invoices/history and other-client records are absent; demonstrate a finding requiring an additional lookup, bounded results and explicit missing evidence; test oversized/untrusted tool output, scope violations and the five-call cap; verify the number guard and deterministic fallback still work. Record input token usage (actual where available, otherwise explicitly estimated) and compare against a full-context baseline on representative synthetic cases; do not claim an accuracy or cost improvement without measurements.
+
+
+## Independent source-evidence display
+
+The invoice detail API exposes a validated, current-attempt projection of the independent OCR/reliability gate. It contains allowlisted field keys, statuses, Tesseract line scores, optional exact-page geometry, table status, first/final pass summaries and bounded retry metadata. It never exposes OCR word text, raw TSV, source images, provider payloads, prompts or filesystem keys. A stale attempt, unknown policy/status, confidence mismatch or out-of-range page geometry suppresses the source-evidence projection.
+
+The Tesseract line score is a bounded OCR engine score, not a calibrated probability that the extracted value is correct. A corroborated source line means only that the independent OCR match agreed with the extraction under the configured provisional threshold. The state "not_observed" is not confirmed document absence, and an extraction gap is not proof that a required invoice detail is legally missing. The UI keeps source-evidence geometry visually distinct from deterministic finding overlays and requires an explicit locate action.
 
 ## Proposed fixed action enum
 
@@ -170,7 +177,7 @@ Persist:
 - rule-set identifier and fact references needed to reproduce the result;
 - client-report template identity, language, and generation timestamp where report reproducibility is required.
 
-P1 trace UI may poll or stream the stored trace. The trace is an explanation of actual tool activity; never fabricate tool calls or results for a more impressive demo.
+The invoice detail read model now returns a bounded audit projection for the current processing attempt. It exposes recommendation text only when the stored run is SUCCEEDED and `recommendation_verified` is true, with the EN/AR templates and guard version. For unverified/fallback/failed runs it suppresses candidate text and action. Tool activity is limited to the tool name, allowlisted outcome and duration; prompts, raw arguments/results, fact IDs and provider payloads remain private. The frontend displays this projection beside the matching finding. The verified Investigator audit trail is similarly read-only and exposes only checked recommendations plus allowlisted tool metadata. Neither projection grants report eligibility or supplier-note permission. The Investigator remains disabled by default; supplier, similar-invoice and legal-source adapters and a live-provider demonstration remain pending.
 
 ## Voice safety (P1)
 
@@ -181,7 +188,7 @@ Audio must be generated from the exact final checked line displayed in the UI. C
 At minimum, test valid/invalid actions, more than five requested tool calls, tool timeout/error, unavailable supplier/source results, similar-invoice ambiguity, allowed numbers, altered numbers, unsupported numbers, dates/invoice identifiers, Arabic digit normalization, retry and deterministic fallback. For report generation also test EN/AR parity, one report per batch/language, normalized supplier grouping, inclusion/exclusion rules, missing client contact, URL encoding, copy/email fallbacks, and that WhatsApp/email destinations always point to the client contact—not a supplier.
 
 ### A.04 runtime handoff
-The raw `investigate` decision remains an internal candidate (`verified=False`, `public_action=MANUAL_REVIEW`). The opt-in `investigate_checked` entry point applies B.03 and shared B.04 admission; only its checked deterministic recommendation is eligible for downstream validation. B.04 model-specific estimates, production worker wiring and durable/distributed accounting remain pending. No raw candidate prose is accepted. Source adapters must be authenticated and preserve server-owned facts; `EvidenceSource` is an injection boundary, not a live database or arithmetic implementation. See [task plan](plans/tasks/A.04-investigator-runtime.md).
+The raw `investigate` decision remains an internal candidate (`verified=False`, `public_action=MANUAL_REVIEW`). The opt-in `investigate_checked` entry point applies B.03 and shared B.04 admission; the processing worker wires it to current-attempt findings and persists only checked recommendations. The default read-only VAT adapter exposes the persisted deterministic recomputation for the exact current R2 finding; supplier, similar-invoice and legal-source adapters remain unavailable pending trusted authorization. Provider-cost measurement, tenant authorization and durable/distributed accounting remain open. No raw candidate prose is accepted. Source adapters must preserve server-owned facts; `EvidenceSource` is an injection boundary, not a substitute for authorization. See [task plan](plans/tasks/A.04-investigator-runtime.md).
 
 ### B.03/B.04 implementation handoff
 See [trust and budget task](plans/tasks/B.03-B.04-trust-and-budget.md) for provisional template roles, explicit caps and evidence. No invented legal findings or automatic sending. The same numeric guard is intended for later A.05 report/note renderers; those are not implemented by this PR.

@@ -22,7 +22,7 @@ from app.core.errors import (
 from app.db.session import get_session
 from app.models.batch import Batch
 from app.models.client import Client
-from app.models.enums import BatchStatus, InvoiceStatus, ProcessingAttemptStatus
+from app.models.enums import BatchStatus, InvoiceStatus
 from app.models.invoice import Invoice, InvoicePage, ProcessingAttempt
 from app.schemas.batch import (
     BatchCreate,
@@ -38,7 +38,7 @@ from app.services.demo_fixtures import DEMO_SEED_VERSION, get_demo_fixtures
 from app.services.private_storage import PrivateFileStorage
 from app.services.processing import (
     is_invoice_retryable,
-    process_invoice_attempt,
+    notify_queued_attempts,
     queue_invoice_attempt,
 )
 from app.services.upload_files import PreparedInvoiceUpload, prepare_invoice_upload
@@ -188,7 +188,6 @@ async def upload_invoices(
             )
 
         response_items: list[UploadedInvoice] = []
-        attempts: list[tuple[uuid.UUID, uuid.UUID]] = []
 
         def persist_uploads() -> None:
             with session.begin():
@@ -210,8 +209,7 @@ async def upload_invoices(
                     )
                     session.add(invoice)
                     session.flush()
-                    attempt = queue_invoice_attempt(session, invoice)
-                    attempts.append((invoice.id, attempt.id))
+                    queue_invoice_attempt(session, invoice)
                     response_items.append(
                         UploadedInvoice(id=invoice.id, status=invoice.status)
                     )
@@ -236,8 +234,7 @@ async def upload_invoices(
 
         # SQLAlchemy's synchronous Session must not block the ASGI event loop.
         await run_in_threadpool(persist_uploads)
-        for invoice_id, attempt_id in attempts:
-            background_tasks.add_task(process_invoice_attempt, invoice_id, attempt_id)
+        background_tasks.add_task(notify_queued_attempts)
 
         return InvoiceUploadReceipt(
             batch_id=batch_id,
@@ -272,8 +269,8 @@ async def upload_invoices(
 async def seed_demo_batch(
     batch_id: uuid.UUID,
     session: Annotated[Session, Depends(get_session)],
-    background_tasks: BackgroundTasks,
     response: Response,
+    background_tasks: BackgroundTasks,
 ) -> DemoBatchReceipt:
     """Seed exactly eight synthetic sources, then process them through the normal pipeline."""
     fixtures = get_demo_fixtures()
@@ -283,7 +280,6 @@ async def seed_demo_batch(
     promoted_keys: list[str] = []
     replayed = False
     response_items: list[UploadedInvoice] = []
-    attempts: list[tuple[uuid.UUID, uuid.UUID]] = []
 
     try:
         for fixture in fixtures:
@@ -325,14 +321,8 @@ async def seed_demo_batch(
                     response_items.extend(
                         UploadedInvoice(id=row.id, status=row.status) for row in existing_rows
                     )
-                    for row in existing_rows:
-                        if row.current_attempt_id is not None:
-                            current_attempt = session.get(ProcessingAttempt, row.current_attempt_id)
-                            if (
-                                current_attempt is not None
-                                and current_attempt.status is ProcessingAttemptStatus.QUEUED
-                            ):
-                                attempts.append((row.id, current_attempt.id))
+                    # The lifespan dispatcher also recovers queued demo attempts after a
+                    # process restart; a replay only confirms the stable fixture identities.
                     return
 
                 if batch.demo_seed_version is not None or existing_count > 0:
@@ -360,8 +350,7 @@ async def seed_demo_batch(
                     )
                     session.add(invoice)
                     session.flush()
-                    attempt = queue_invoice_attempt(session, invoice)
-                    attempts.append((invoice.id, attempt.id))
+                    queue_invoice_attempt(session, invoice)
                     response_items.append(UploadedInvoice(id=invoice.id, status=invoice.status))
                     storage.promote(stage_path, file_key)
                     promoted_keys.append(file_key)
@@ -384,8 +373,7 @@ async def seed_demo_batch(
         await run_in_threadpool(persist_demo)
         if replayed:
             response.status_code = status.HTTP_200_OK
-        for invoice_id, attempt_id in attempts:
-            background_tasks.add_task(process_invoice_attempt, invoice_id, attempt_id)
+        background_tasks.add_task(notify_queued_attempts)
         return DemoBatchReceipt(
             batch_id=batch_id,
             seed_version=DEMO_SEED_VERSION,

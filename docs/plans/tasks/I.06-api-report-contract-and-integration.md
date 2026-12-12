@@ -1,6 +1,6 @@
 # I.06 — API contracts, report actions and integration
 
-**Owner:** Ibrahim · P0 · **Status:** In progress · **Dependencies:** I.02–I.05, plus frontend DTO review
+**Owner:** Ibrahim · P0 · **Status:** Implemented on canonical `main` · **Dependencies:** I.02–I.05. Frontend DTOs are aligned to the current API shape; the planned automated API contract-drift gate remains pending. Production auth/tenant isolation and final report policy remain open.
 **Read:** 26 Backend contract, 06 API, 05 Report eligibility, 19 Frontend API.
 
 Align DTOs for client, batch, invoice, page, finding, Saqr and report. Findings include message/template/boxes and current attempt identity; AgentRun stores semantic recommendation verification separately from `line_verified`. Derive risk_level as HIGH/MEDIUM/null; align batch/invoice enums. Add page retrieval, separate check-record upload, failed-only retry and OPENED/COPIED event endpoint. Reports retain immutable versions while exposing the current batch/language version. WhatsApp recipient remains client finance contact; supplier notes are client-forwarded; never create SENT.

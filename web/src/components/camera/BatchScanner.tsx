@@ -161,11 +161,19 @@ function ScanSession({ batch }: { batch: Batch }) {
         router.push("/batches/" + encodeURIComponent(batch.id));
       }
     } catch (failure) {
-      const uncertain = failure instanceof UploadFailure && failure.kind === "uncertain";
+      const uploadFailure = failure instanceof UploadFailure ? failure : null;
+      const uncertain = uploadFailure?.kind === "uncertain";
       if (!uncertain) uploadLock.current = false;
       if (mounted.current) {
+        if (uploadFailure && uploadFailure.acceptedFileCount > 0) {
+          // Earlier sequential chunks have confirmed receipts; remove only those files
+          // from the local retry queue so a retry cannot duplicate accepted invoices.
+          const remainingFiles = filesRef.current.slice(uploadFailure.acceptedFileCount);
+          filesRef.current = remainingFiles;
+          setFiles(remainingFiles);
+        }
         setUploadState(uncertain ? "uncertain" : "idle");
-        setError(failure instanceof UploadFailure ? failure.message : "Couldn’t prepare the batch. Try again.");
+        setError(uploadFailure ? uploadFailure.message : "Couldn’t prepare the batch. Try again.");
       }
     } finally {
       uploadAbort.current = null;
