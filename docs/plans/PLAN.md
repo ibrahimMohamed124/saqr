@@ -100,8 +100,9 @@ Roxy owns B.01–B.04 AI implementation; Ibrahim owns persisted state/job lifecy
 - [ ] I.04 Supplier normalization, integer-fils arithmetic, deterministic R1–R4 rules and VAT-at-risk aggregation (P0).
 - [ ] I.05 Processing attempts, retry/recovery, concurrency safeguards and idempotent eight-invoice demo seed (P0).
 - [ ] I.06 API/DTO/error contracts, report events, frontend integration and end-to-end backend validation (P0).
+- [ ] I.07 Upload chunking, bounded processing dispatch and LF repository normalization (P0 reliability; implementation and all PR CI gates passed in [upstream PR #35](https://github.com/ibrahimMohamed124/saqr/pull/35); cross-owner review and merge pending; does not resolve production authentication/tenant isolation or UAE FTA approval).
 
-See the I.01–I.06 task plans below for sequencing, dependencies and acceptance criteria. Do not use the older task boundaries from the historical phase checklist.
+See the I.01–I.07 task plans below for sequencing, dependencies and acceptance criteria. Do not use the older task boundaries from the historical phase checklist.
 
 ## Subsequent phases
 
