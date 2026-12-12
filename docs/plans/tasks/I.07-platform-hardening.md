@@ -1,9 +1,9 @@
 # I.07 — Upload, queue and repository hardening
 
 - Task IDs / owner / priority: I.07 / Ibrahim / P0 reliability; production blockers tracked separately.
-- Status: In Progress
-- Base / working branch / PR: `e56d550d24805a0f75cd3c9b87c4dc56ef7321d0` / `fix/upload-and-runtime-hardening` / pending
-- Last verified checkpoint: Clean isolated worktree created from canonical `main`; source ZIP retained unchanged.
+- Status: Implemented; all PR CI gates pass; cross-owner review and merge pending.
+- Base / working branch / PR: `e56d550d24805a0f75cd3c9b87c4dc56ef7321d0` / `fix/upload-and-runtime-hardening` / [upstream PR #35](https://github.com/ibrahimMohamed124/saqr/pull/35).
+- Last verified checkpoint: 2026-12-12; PR head `0f46bec00308f9c0cb55909596a3e47d5fd2a344`; CI, browser regression and upstream freshness checks passed. PR remains unmerged.
 
 ## Objective and references
 
@@ -45,12 +45,24 @@ Dependencies/open decisions: The repo currently has no authentication or tenant 
 - [x] Run focused checks and inspect diff; full-suite checks are environment-blocked
 - [x] Update owning docs
 - [x] Record available validation evidence and remaining environment / product blockers
-- [ ] Open scoped PR and reconcile master status from actual GitHub state
+- [x] Open scoped upstream PR #35 and reconcile the actual branch/base/head state
+- [ ] Complete independent human review, coordinate the shared frontend file with Roxy, and merge only after the required review/protection gates are satisfied
 
 ## Validation and handoff
 
-Implementation is present in the isolated feature worktree. The focused API suite passed **89 tests** (`test_processing_dispatcher.py`, `test_rules.py`, `test_upload_files.py`, `test_processing.py`, and `test_report_contract.py`); `compileall` passed for `api/app` and `api/tests`; an isolated strict TypeScript check passed for `upload-pipeline.ts`; `git diff --check` passed; and tracked text files were verified as LF with binary assets excluded from conversion.
+**Local isolated-worktree checks:** 89 focused API tests passed; Python `compileall`, isolated strict TypeScript check for `upload-pipeline.ts`, `git diff --check`, and LF line-ending verification passed. The local container did not have the repository-pinned FastAPI version, PostgreSQL/psycopg, or locked frontend dependencies, so its full local suite was not available.
 
-The full repository gates could not be completed in this container. The installed FastAPI is 0.128.2 while this project requires >=0.165.0 (the app uses the newer `max_body_size` route option); the environment has no psycopg driver or PostgreSQL server, no local `web/node_modules`, and npm offline installation cannot resolve uncached packages. Thus PostgreSQL/API route integration tests, the full frontend Vitest/ESLint/build suite, `ruff`, and `mypy` are **not verified** here. A broader pytest attempt reached environment errors from those missing/mismatched dependencies; those failures are not reported as product-code passes.
+**Canonical GitHub CI:** all required jobs passed on PR head `0f46bec00308f9c0cb55909596a3e47d5fd2a344` (2026-12-12, [CI run](https://github.com/ibrahimMohamed124/saqr/actions/runs/48998272138)):
+- Backend Python 3.12: locked dependency install, OCR setup, Alembic migration verification, Ruff, Python type-check and API tests all passed.
+- Frontend Node.js 26: locked dependency install, Vitest/component tests, ESLint, production build and TypeScript check all passed.
+- Mobile Chromium and WebKit browser regression/layout audits and dedicated live-preview browser tests passed.
+- Dependency Review and Collaboration Guard passed. The dependency job found no newly introduced dependency; fallback lockfile audits were skipped, not failed. Collaboration Guard verifies canonical upstream freshness and merge simulation; it does not inspect fork-only PRs.
 
-The source ZIP remains untouched. The worktree is based on canonical `main` at `e56d550d24805a0f75cd3c9b87c4dc56ef7321d0`. Container Git cannot resolve `github.com`, so remote push and PR creation still require a successful authenticated network path. Production authentication/tenant isolation and FTA/legal ruleset approval remain explicit release blockers; the existing production fail-closed guard is retained and tested, not weakened.
+**Integration review still required before merge:**
+- Fork PR [#72](https://github.com/Roxyh-code/saqr/pull/72) also changes `web/src/components/camera/BatchScanner.tsx`. Its currently inspected diff changes the capture/live-preview flow in separate hunks from this PR's partial-upload recovery handler; this is a same-file integration dependency, not a confirmed textual conflict. Roxy must review the combined behavior against the current upstream baseline before merge.
+- Fork PR [#62](https://github.com/Roxyh-code/saqr/pull/62) overlaps backend files but its own description explicitly says **temporary, do not merge** and it is based on a stale fork baseline. It is not a merge dependency and must not be merged or cherry-picked. Fork PR [#61](https://github.com/Roxyh-code/saqr/pull/61) is also an older draft with a documentation overlap; reconcile only if it is later promoted for handoff.
+- No human approval is recorded on PR #35; CodeRabbit's check was skipped. The upstream `main` branch currently reports `protected: false`; the available GitHub connection cannot read branch protection settings (403) and exposes no administrative write action to configure them. A repository administrator must enable protection/rulesets requiring review, required CI, conversation resolution, and an up-to-date branch.
+
+**Release blockers unchanged:** authentication/tenant isolation is not implemented; production data routes remain fail-closed. UAE FTA/VAT approval remains a product/legal decision. The dispatcher remains an in-process MVP pool and must run as one API worker; it is not a durable external queue. This PR does not claim production readiness.
+
+The original source ZIP remains untouched. The feature branch is three commits ahead of canonical `main`, with no base commits behind at the last comparison. No merge was performed.
