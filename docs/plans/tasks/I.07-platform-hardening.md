@@ -1,70 +1,43 @@
 # I.07 — Upload, queue and repository hardening
 
 - Task IDs / owner / priority: I.07 / Ibrahim / P0 reliability; production blockers tracked separately.
-- Status: Implemented; all PR CI gates pass; cross-owner review and merge pending.
+- **Status: Merged to canonical main on 2026-12-12** in [PR #35](https://github.com/ibrahimMohamed124/saqr/pull/35).
 - Base / working branch / PR: `e56d550d24805a0f75cd3c9b87c4dc56ef7321d0` / `fix/upload-and-runtime-hardening` / [upstream PR #35](https://github.com/ibrahimMohamed124/saqr/pull/35).
-- Last verified checkpoint: 2026-12-12; implementation/test head `41a9d3e3c531a223c621bad3e764010239acd475`; complete GitHub CI, browser regression and upstream freshness checks passed in [run #49002215916](https://github.com/ibrahimMohamed124/saqr/actions/runs/49002215916). PR remains unmerged and Draft pending human review.
+- Merge commit / current main: `1654cf1b3c354ade62c1ac5a8d0bc5ec7d431a71`.
+- Canonical post-merge CI: [CI run #49006738791](https://github.com/ibrahimMohamed124/saqr/actions/runs/49006738791) and [CodeQL run #49006738808](https://github.com/ibrahimMohamed124/saqr/actions/runs/49006738808) both completed successfully on the merge commit.
 
 ## Objective and references
 
 Fix the confirmed multi-file upload failure, enforce bounded in-process invoice processing, and make LF line endings durable on every clone/checkout. Add regression tests for partial uploads, definitive rejections, ambiguous transport failures, and worker concurrency. Reconfirm the existing fail-closed production guard and provisional VAT ruleset metadata rather than weakening either boundary.
 
-References: [`AGENTS.md`](../../../AGENTS.md), [I.03 upload contract](I.03-upload-and-page-contract.md), [I.05 processing recovery](I.05-processing-recovery-and-demo.md), [26 backend execution contract](../../26-backend-execution-contract.md), [02 invoice processing](../../02-invoice-processing.md), [04 VAT rules](../../04-backend-and-vat-rules.md), and [07 quality/security](../../07-quality-security-and-deployment.md).
+References: [I.03 upload contract](I.03-upload-and-page-contract.md), [I.05 processing recovery](I.05-processing-recovery-and-demo.md), [26 backend execution contract](../../26-backend-execution-contract.md), [02 invoice processing](../../02-invoice-processing.md), [04 VAT rules](../../04-backend-and-vat-rules.md), and [07 quality/security](../../07-quality-security-and-deployment.md).
 
-Dependencies/open decisions: The repo currently has no authentication or tenant model; production data routes already fail closed with `AUTHORIZATION_NOT_CONFIGURED`. Full authenticated multi-tenant access requires an explicit identity/session/account-provisioning design and is not safely inferred from UUIDs. UAE FTA interpretations, threshold, source references and severity mappings are provisional; only the product/legal owner can approve them. This work must not claim either blocker is solved by changing code labels.
+## Implementation now on main
 
-## Scope and non-goals
+1. `.gitattributes` enforces LF for text files and preserves explicit binary extensions.
+2. The frontend splits prepared uploads into sequential requests within the backend aggregate request budget while preserving the per-file limit. Confirmed receipts are retained across later chunk failures; accepted or ambiguous requests are never blindly replayed. Definitive rejection and uncertain transport outcomes are distinguished.
+3. Per-invoice scheduling is replaced by a lifespan-managed, bounded in-process dispatcher. It schedules no more than the configured free slots, uses a default concurrency of 2 (maximum 8), and recovers queued attempts after restart. FastAPI BackgroundTasks is only a post-commit wake-up signal.
+4. Regression tests cover partial upload, rejected and ambiguous outcomes, bounded concurrency, queue recovery, and the concurrent R4 completion-order issue.
+5. Operational documentation retains the explicit single-API-worker requirement and does not describe the dispatcher as a durable broker.
 
-- In scope: sequential client-side upload chunking under the existing 20 MiB request-file budget; exact receipt aggregation; partial-success and retry-safe failure states; LF checkout policy; bounded queue dispatch and configuration; regression coverage; explicit release-gate tests/docs.
-- Out of scope: silently changing VAT thresholds, legal wording, R1–R4 semantics or claiming legal approval; inventing an auth provider, user-registration flow, tenant ownership for legacy client data, or production credentials; replacing the in-process MVP dispatcher with an external durable queue.
+## Acceptance and validation
 
-## Implementation
+The merged implementation covers the confirmed upload budgets, per-file validation, response receipt validation, partial acceptance and retry-safe failure states, atomic batch cap enforcement, bounded dispatcher concurrency, and LF checkout policy.
 
-1. Add `.gitattributes` with `* text=auto eol=lf` and explicit binary extensions. Normalize the active checkout and verify no whitespace-only mass diff remains.
-2. Split prepared uploads into sequential requests whose combined file bytes do not exceed 20 MiB. Validate every response and return a combined receipt. Once any chunk is accepted, never replay it. Distinguish an explicit HTTP rejection from an ambiguous network/5xx outcome and expose partial acceptance in a safe user message.
-3. Remove one-background-task-per-invoice scheduling. The dispatcher polls for current queued attempts, starts at most `PROCESSING_MAX_CONCURRENCY` tasks, and fetches no more queued work than available slots. Keep PostgreSQL row locking/current-attempt checks as the cross-task guard. Default to a small bounded concurrency and a short poll interval.
-4. Test that production continues to fail closed for all data endpoints until authentication/tenant authorization is actually implemented, and that the ruleset remains explicitly provisional. No production release claim is permitted.
-5. Update focused docs with the operational semantics and exact remaining release blockers.
+The first full backend CI run exposed an order-dependent R4 integration-test assertion under concurrent workers. The test was corrected to assert one initial finding per duplicate pair without assuming completion order, then reprocess the unflagged partner and verify reciprocal evidence. Production R4 logic was not changed.
 
-## Acceptance and test plan
+All required checks passed on PR implementation/test head `41a9d3e3c531a223c621bad3e764010239acd475` in [CI run #49002215916](https://github.com/ibrahimMohamed124/saqr/actions/runs/49002215916): backend Python 3.12 with PostgreSQL/Alembic, Ruff and mypy; frontend Vitest, ESLint, production build and TypeScript; Chromium and WebKit browser regressions and live-preview tests; Dependency Review and Collaboration Guard. The final merge commit then passed the canonical push CI and CodeQL runs linked above.
 
-- A group of two 11 MiB PDFs is submitted as two successful requests, not one rejected 22 MiB request.
-- A single file larger than the 20 MiB per-file limit is rejected before network writes; each prepared file is still validated.
-- Responses are aggregated only after batch ID, accepted count, and unique invoice IDs validate for each chunk.
-- A later definitive rejection reports known partial success without treating accepted chunks as uncertain or replaying them; a transport failure after write start is marked uncertain and never auto-replayed.
-- Existing batch cap is checked before upload; the server remains authoritative under concurrent requests.
-- Dispatcher never starts more than the configured in-process concurrency, never schedules duplicate tasks already in flight, and eventually drains queued work over successive polling cycles.
-- All tracked text files check out with LF; binary assets are not rewritten.
-- Production data requests remain unavailable without an auth/tenant system; provisional VAT ruleset remains explicitly unapproved.
-- Run focused frontend/backend tests first, then all locally available quality checks. PostgreSQL-only and browser/device checks must be reported separately if unavailable.
+## Post-merge review and production gates
 
-## Execution checklist
+PR #35 was merged, but GitHub records **no submitted human review** and no inline review threads. The repository's merge action therefore must not be treated as independent code-review evidence. The shared `web/src/components/camera/BatchScanner.tsx` behavior should still receive a retrospective cross-owner review against the camera/live-preview changes. A future production-bound branch should require independent review, required CI and resolved conversations through branch protection/rulesets.
 
-- [x] Context and plan recorded before functional edits
-- [x] Implement and add relevant tests
-- [x] Run focused checks and inspect diff; local full-suite execution was environment-constrained, then canonical GitHub CI completed all required suites
-- [x] Update owning docs
-- [x] Record available validation evidence and remaining environment / product blockers
-- [x] Open scoped upstream PR #35 and reconcile the actual branch/base/head state
-- [ ] Complete independent human review, coordinate the shared frontend file with Roxy, and merge only after the required review/protection gates are satisfied
+The following blockers remain unchanged and must not be hidden by changing configuration or labels:
 
-## Validation and handoff
+- Authentication and tenant isolation are not implemented; production data routes must continue to fail closed.
+- UAE FTA/VAT policy approval remains a product/legal decision; the configured ruleset is provisional engineering logic, not legal advice or certification.
+- The dispatcher is a bounded in-process MVP pool, not a durable external queue. Operate one API worker.
+- General upload idempotency remains an open product/API contract.
+- Retention, backup/restore, deployed infrastructure and real-device acceptance remain release work.
 
-**Local isolated-worktree checks:** 89 focused API tests passed; Python `compileall`, isolated strict TypeScript check for `upload-pipeline.ts`, `git diff --check`, and LF line-ending verification passed. The local container did not have the repository-pinned FastAPI version, PostgreSQL/psycopg, or locked frontend dependencies, so its full local suite was not available.
-
-**Concurrency-test correction:** the first canonical full-suite run exposed one non-deterministic assertion in `test_demo_processing_recovery_retry_check_record_and_rollup_integration`: it assumed a fixed invoice completion order when two dispatcher workers process identical R4 pairs concurrently. The production rule and client-level persistence lock were unchanged. The integration test now verifies one initial finding per duplicate pair independent of completion order, then selects the unflagged partner for CheckRecord and stale-queue reprocessing and verifies reciprocal R4 evidence. This removes dependence on worker scheduling rather than weakening the expected R4 result.
-
-**Canonical GitHub CI:** all required jobs passed on PR head `41a9d3e3c531a223c621bad3e764010239acd475` (2026-12-12, [CI run](https://github.com/ibrahimMohamed124/saqr/actions/runs/49002215916)):
-- Backend Python 3.12: locked dependency install, OCR setup, Alembic migration verification, Ruff, Python type-check and all API/PostgreSQL tests passed.
-- Frontend Node.js 26: locked dependency install, Vitest/component tests, ESLint, production build and TypeScript check all passed.
-- Mobile Chromium and WebKit browser regression/layout audits and dedicated live-preview browser tests passed, with browser evidence uploaded.
-- Dependency Review and Collaboration Guard passed. The dependency job found no newly introduced dependency; fallback lockfile audits were skipped, not failed. Collaboration Guard verifies canonical upstream freshness and merge simulation; it does not inspect fork-only PRs.
-
-**Integration review still required before merge:**
-- Fork PR [#72](https://github.com/Roxyh-code/saqr/pull/72) also changes `web/src/components/camera/BatchScanner.tsx`. Its currently inspected diff changes the capture/live-preview flow in separate hunks from this PR's partial-upload recovery handler; this is a same-file integration dependency, not a confirmed textual conflict. Roxy must review the combined behavior against the current upstream baseline before merge.
-- Fork PR [#62](https://github.com/Roxyh-code/saqr/pull/62) overlaps backend files but its own description explicitly says **temporary, do not merge** and it is based on a stale fork baseline. It is not a merge dependency and must not be merged or cherry-picked. Fork PR [#61](https://github.com/Roxyh-code/saqr/pull/61) is also an older draft with a documentation overlap; reconcile only if it is later promoted for handoff.
-- No human approval is recorded on PR #35; CodeRabbit's check was skipped. The upstream `main` branch currently reports `protected: false`; the available GitHub connection cannot read branch protection settings (403) and exposes no administrative write action to configure them. A repository administrator must enable protection/rulesets requiring review, required CI, conversation resolution, and an up-to-date branch.
-
-**Release blockers unchanged:** authentication/tenant isolation is not implemented; production data routes remain fail-closed. UAE FTA/VAT approval remains a product/legal decision. The dispatcher remains an in-process MVP pool and must run as one API worker; it is not a durable external queue. This PR does not claim production readiness.
-
-The original source ZIP remains untouched. The PR remains based on canonical `main` at `e56d550d24805a0f75cd3c9b87c4dc56ef7321d0`. Follow-up commits update I.07 and the master plan and make the concurrency-sensitive R4 integration test deterministic; no production VAT rules or authentication semantics were changed. No merge was performed. GitHub rejected a formal review request for `Roxyh-code` because that account is not a collaborator on the upstream repository. A repository administrator must add the collaborator or nominate an existing collaborator to complete the shared-file review.
+This task is implemented and merged, but it does not claim production readiness.
