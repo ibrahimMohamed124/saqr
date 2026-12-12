@@ -87,10 +87,10 @@ export async function installCameraFixture(page: Page, mode: "live" | "denied" |
             ...args: number[]
           ) {
             const source = image instanceof HTMLVideoElement && image.srcObject === stream ? canvas : image;
-            if (args.length === 2) return nativeDrawImage.call(this, source, args[0], args[1]);
-            if (args.length === 4) return nativeDrawImage.call(this, source, args[0], args[1], args[2], args[3]);
-            if (args.length === 8) return nativeDrawImage.call(this, source, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]);
-            throw new Error("Unexpected synthetic camera drawImage arguments");
+            if (args.length !== 2 && args.length !== 4 && args.length !== 8) {
+              throw new Error("Unexpected synthetic camera drawImage arguments");
+            }
+            return Reflect.apply(nativeDrawImage, this, [source, ...args]);
           } as typeof nativeDrawImage;
 
           const track = stream.getVideoTracks()[0];
