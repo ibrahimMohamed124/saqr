@@ -34,6 +34,7 @@ from app.schemas.invoice import InvoiceDetailRead, InvoicePageRead, PageMime, Sa
 from app.schemas.investigation import (
     InvestigationActionRead,
     InvestigationRead,
+    InvestigationStatusRead,
     InvestigationToolCallRead,
     ToolNameRead,
     ToolOutcomeRead,
@@ -212,20 +213,20 @@ def _public_investigation(run: AgentRun) -> InvestigationRead | None:
         and len(run.guard_version.strip()) <= 80
     )
     if verified_text:
-        status = "VERIFIED"
+        status = cast(InvestigationStatusRead, "VERIFIED")
         action = cast(InvestigationActionRead, run.action)
-        recommendation_en = run.recommendation_en.strip()
-        recommendation_ar = run.recommendation_ar.strip()
+        recommendation_en = cast(str, run.recommendation_en).strip()
+        recommendation_ar = cast(str, run.recommendation_ar).strip()
         guard_version = run.guard_version
     elif run.status is AgentRunStatus.FAILED:
-        status = "FAILED"
+        status = cast(InvestigationStatusRead, "FAILED")
         action = None
         recommendation_en = None
         recommendation_ar = None
         guard_version = None
     else:
         # A persisted candidate that did not pass every server guard is not public text.
-        status = "MANUAL_REVIEW"
+        status = cast(InvestigationStatusRead, "MANUAL_REVIEW")
         action = None
         recommendation_en = None
         recommendation_ar = None
