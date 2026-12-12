@@ -1,6 +1,6 @@
 # I.05 — Processing attempts, recovery and demo batch
 
-**Owner:** Ibrahim · P0 · **Status:** Pending · **Dependencies:** I.01–I.04
+**Owner:** Ibrahim · P0 · **Status:** Implemented on canonical main; PostgreSQL-backed integration tests passed · **Dependencies:** I.01–I.04
 **Read:** 26 Backend contract, 02 Lifecycle/B.05, 07 Reliability.
 
 Persist ProcessingAttempt IDs/numbers/status/heartbeat/terminal state/retry parent/error. Use one API worker for FastAPI BackgroundTasks MVP; each task opens/closes its own SQLAlchemy Session. Never keep a DB transaction during provider calls; verify current attempt before applying late output. Retry only retryable FAILED invoices via /invoices/{id}/retry, preserving invoice ID and creating a new attempt. Mark stale attempts recoverable; discard superseded results.
