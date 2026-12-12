@@ -451,7 +451,7 @@ def _assessment_payload(assessment: ReliabilityAssessment) -> dict[str, object]:
             }
             for item in assessment.fields
         ],
-        "table": {"status": assessment.table.status},
+        "table_status": assessment.table.status,
     }
 
 
