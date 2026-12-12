@@ -65,4 +65,4 @@ Dependencies/open decisions: The repo currently has no authentication or tenant 
 
 **Release blockers unchanged:** authentication/tenant isolation is not implemented; production data routes remain fail-closed. UAE FTA/VAT approval remains a product/legal decision. The dispatcher remains an in-process MVP pool and must run as one API worker; it is not a durable external queue. This PR does not claim production readiness.
 
-The original source ZIP remains untouched. The feature branch is three commits ahead of canonical `main`, with no base commits behind at the last comparison. No merge was performed.
+The original source ZIP remains untouched. The PR remains based on canonical `main` at `e56d550d24805a0f75cd3c9b87c4dc56ef7321d0`; follow-up commits after the implementation-validation checkpoint are documentation-only updates to I.07 and the master plan. No merge was performed. GitHub rejected a formal review request for `Roxyh-code` because that account is not a collaborator on the upstream repository. A repository administrator must add the collaborator or nominate an existing collaborator to complete the shared-file review.
