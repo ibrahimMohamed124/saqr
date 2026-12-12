@@ -53,6 +53,7 @@ from app.services.extraction import ExtractionResult, ExtractionService
 from app.services.extraction_reliability import (
     ReliabilityAssessment,
     ReliabilityBudget,
+    ReliableExtractionResult,
     RetryOutcome,
     read_reliably,
 )
@@ -435,6 +436,28 @@ def _box_payloads(boxes: tuple[FieldBox, ...], field_key: str) -> list[dict[str,
     return [asdict(box) for box in boxes if getattr(box, "field_key", None) == requested]
 
 
+def _assessment_payload(assessment: ReliabilityAssessment) -> dict[str, object]:
+    """Persist bounded OCR comparison metadata, never raw OCR words or provider text."""
+    return {
+        "policy_version": assessment.policy_version,
+        "r2_ready": assessment.r2_ready,
+        "fields": [
+            {
+                "field_key": item.field_key,
+                "status": item.status,
+                "confidence_pct": item.confidence_pct,
+                "explicit_aed": item.explicit_aed,
+                "box": asdict(item.box) if item.box is not None else None,
+            }
+            for item in assessment.fields
+        ],
+        "table": {
+            "status": assessment.table.status,
+            "can_reread": assessment.table.can_reread,
+        },
+    }
+
+
 def _persist_success(
     *,
     invoice_id: UUID,
@@ -448,6 +471,7 @@ def _persist_success(
     subject: InvoiceIdentity,
     client_id: UUID,
     extraction_complete: bool,
+    reliability_result: ReliableExtractionResult | None = None,
 ) -> bool:
     with get_sessionmaker()() as session, session.begin():
         # Take the client lock before invoice/attempt locks, so waiting on another
@@ -512,6 +536,19 @@ def _persist_success(
                     for issue in assessment.issues
                 ],
                 "retry_outcome": retry_outcome,
+                "source_evidence": (
+                    {
+                        "policy_version": assessment.policy_version,
+                        "first_pass": _assessment_payload(
+                            reliability_result.first_assessment
+                        ),
+                        "final_pass": _assessment_payload(assessment),
+                        "ocr_error": reliability_result.ocr_error,
+                        "admitted_model_calls": reliability_result.admitted_calls,
+                    }
+                    if reliability_result is not None
+                    else None
+                ),
                 "ruleset_version": ruleset.version,
                 "extraction_complete": extraction_complete,
                 "provider": extraction.metadata.provider,
@@ -843,6 +880,7 @@ async def process_invoice_attempt(
             extraction=reliability.extraction,
             assessment=reliability.assessment,
             retry_outcome=reliability.retry_outcome,
+            reliability_result=reliability,
             ruleset=ruleset,
             facts=facts,
             subject=subject,
