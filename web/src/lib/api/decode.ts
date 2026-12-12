@@ -1,4 +1,4 @@
-import { pageMimeTypes, batchStatuses, invoiceStatuses, MAX_BATCH_INVOICES, type Batch, type Client, type ClientReport, type FieldBox, type Finding, type InvoiceDetail, type InvoicePage, type InvoiceStatus, type InvoiceSummary, type UploadReceipt, type ReportEvent } from "./contracts";
+import { pageMimeTypes, batchStatuses, invoiceStatuses, MAX_BATCH_INVOICES, type Batch, type Client, type ClientReport, type FieldBox, type Finding, type InvoiceDetail, type InvoiceInvestigation, type SourceEvidence, type SourceEvidencePass, type SourceFieldEvidence, type InvoicePage, type InvoiceStatus, type InvoiceSummary, type UploadReceipt, type ReportEvent } from "./contracts";
 
 export class ContractError extends Error {
   constructor(field: string) { super("Invalid API response: " + field); this.name = "ContractError"; }
@@ -78,7 +78,17 @@ function box(v: unknown): FieldBox | null {
     const [x, y, width, height] = coords as number[];
     if (width <= 0 || height <= 0 || x + width > 1 || y + height > 1) return null;
     const field = o.field_key === undefined ? undefined : string(o.field_key);
-    return { page: integer(o.page), x, y, width, height, ...(field === undefined ? {} : { field_key: field }) };
+    const confidence = o.confidence === undefined ? undefined
+      : o.confidence === null ? null
+      : typeof o.confidence === "number" && Number.isFinite(o.confidence)
+          && o.confidence >= 0 && o.confidence <= 1
+        ? o.confidence : null;
+    if (o.confidence !== undefined && o.confidence !== null && confidence === null) return null;
+    return {
+      page: integer(o.page), x, y, width, height,
+      ...(field === undefined ? {} : { field_key: field }),
+      ...(confidence === undefined ? {} : { confidence }),
+    };
   } catch (error) { if (error instanceof ContractError) return null; throw error; }
 }
 function finding(v: unknown, pages?: InvoicePage[]): Finding {
@@ -99,6 +109,122 @@ function finding(v: unknown, pages?: InvoicePage[]): Finding {
     ...(typeof o.ruleset_version === "string" ? { ruleset_version: o.ruleset_version } : {}),
   };
 }
+function investigation(v: unknown): InvoiceInvestigation {
+  const o = object(v);
+  const finding_id = nonblank(o.finding_id);
+  const status = oneOf(o.status, ["VERIFIED", "MANUAL_REVIEW", "FAILED"]);
+  if (typeof o.recommendation_verified !== "boolean") throw new ContractError("investigation verification");
+  const action = o.action === null ? null : oneOf(o.action, [
+    "REQUEST_CORRECTED_INVOICE", "REQUEST_MISSING_RECORD", "REVIEW_POSSIBLE_DUPLICATE",
+    "VERIFY_SUPPLIER_DETAILS", "MANUAL_REVIEW", "NO_ACTION",
+  ]);
+  const recommendation_en = o.recommendation_en === null ? null : nonblank(o.recommendation_en);
+  const recommendation_ar = o.recommendation_ar === null ? null : nonblank(o.recommendation_ar);
+  const guard_version = o.guard_version === null ? null : nonblank(o.guard_version);
+  if (o.recommendation_verified) {
+    if (status !== "VERIFIED" || action === null || recommendation_en === null
+        || recommendation_ar === null || guard_version === null) {
+      throw new ContractError("verified investigation completeness");
+    }
+  } else if (status === "VERIFIED" || action !== null || recommendation_en !== null
+      || recommendation_ar !== null || guard_version !== null) {
+    throw new ContractError("unverified investigation content");
+  }
+  const tool_calls = array(o.tool_calls, item => {
+    const tool = object(item);
+    return {
+      tool: oneOf(tool.tool, [
+        "supplier_lookup", "similar_invoices", "rule_source_lookup", "vat_calculator", "unknown",
+      ]),
+      outcome: oneOf(tool.outcome, [
+        "found", "not_found", "unavailable", "rejected", "timeout", "failed", "interrupted",
+      ]),
+      duration_ms: tool.duration_ms === null ? null : integer(tool.duration_ms),
+    };
+  });
+  if (tool_calls.length > 5) throw new ContractError("investigation tool-call limit");
+  return {
+    finding_id, status, recommendation_verified: o.recommendation_verified,
+    action, recommendation_en, recommendation_ar, guard_version, tool_calls,
+  };
+}
+
+function sourceField(v: unknown): SourceFieldEvidence {
+  const o = object(v);
+  const field_key = oneOf(o.field_key, [
+    "invoice_number", "invoice_date", "supplier.name", "buyer.name",
+    "supplier.address", "buyer.address", "supplier.trn", "buyer.trn",
+    "subtotal_fils", "total_vat_fils", "grand_total_fils",
+  ]);
+  const status = oneOf(o.status, [
+    "corroborated", "missing", "not_observed", "conflict", "ambiguous", "low_confidence",
+  ]);
+  const confidence_pct = o.confidence_pct === null ? null
+    : typeof o.confidence_pct === "number" && Number.isFinite(o.confidence_pct)
+        && o.confidence_pct >= 0 && o.confidence_pct <= 100
+      ? o.confidence_pct : (() => { throw new ContractError("source confidence"); })();
+  if (typeof o.explicit_aed !== "boolean") throw new ContractError("source currency evidence");
+  const boxValue = o.box === null ? null : box(o.box);
+  if (o.box !== null && boxValue === null) throw new ContractError("source geometry");
+  if (boxValue && boxValue.field_key !== field_key) throw new ContractError("source geometry field");
+  if (status === "corroborated") {
+    if (!boxValue || confidence_pct === null || typeof boxValue.confidence !== "number"
+        || Math.abs(boxValue.confidence * 100 - confidence_pct) > 0.01) {
+      throw new ContractError("corroborated source evidence");
+    }
+  } else if (boxValue !== null) {
+    throw new ContractError("unverified source geometry");
+  }
+  if (o.explicit_aed && !["subtotal_fils", "total_vat_fils", "grand_total_fils"].includes(field_key)) {
+    throw new ContractError("source currency field");
+  }
+  return { field_key, status, confidence_pct, explicit_aed: o.explicit_aed, box: boxValue };
+}
+
+function sourcePass(v: unknown): SourceEvidencePass {
+  const o = object(v);
+  const policy_version = oneOf(o.policy_version, ["r2-source-gate-v1"]);
+  if (typeof o.r2_ready !== "boolean") throw new ContractError("source readiness");
+  const fields = array(o.fields, sourceField);
+  if (fields.length > 20 || new Set(fields.map(item => item.field_key)).size !== fields.length) {
+    throw new ContractError("source field uniqueness");
+  }
+  return {
+    policy_version,
+    r2_ready: o.r2_ready,
+    fields,
+    table_status: oneOf(o.table_status, ["corroborated", "unsupported", "conflict", "low_confidence"]),
+  };
+}
+
+function sourceEvidence(v: unknown): SourceEvidence | null {
+  if (v == null) return null;
+  const o = object(v);
+  const policy_version = oneOf(o.policy_version, ["r2-source-gate-v1"]);
+  const first_pass = sourcePass(o.first_pass);
+  const final_pass = sourcePass(o.final_pass);
+  if (first_pass.policy_version !== policy_version || final_pass.policy_version !== policy_version) {
+    throw new ContractError("source policy version mismatch");
+  }
+  const ocr_error = o.ocr_error === null ? null : oneOf(o.ocr_error, [
+    "OCR_UNAVAILABLE", "OCR_TIMEOUT", "OCR_INVALID_OUTPUT",
+  ]);
+  const admitted_model_calls = integer(o.admitted_model_calls);
+  if (admitted_model_calls !== 1 && admitted_model_calls !== 2) {
+    throw new ContractError("source model call count");
+  }
+  return {
+    policy_version,
+    first_pass,
+    final_pass,
+    ocr_error,
+    admitted_model_calls,
+    retry_outcome: oneOf(o.retry_outcome, [
+      "not_needed_or_unsupported", "budget_exhausted", "completed", "failed",
+    ]),
+  };
+}
+
 export function decodeInvoice(v: unknown): InvoiceDetail {
   const o = object(v), id = string(o.id);
   const batchId = o.batch_id === undefined ? undefined : string(o.batch_id);
@@ -112,9 +238,15 @@ export function decodeInvoice(v: unknown): InvoiceDetail {
   if (pages && (pages.length > 30 || pages.some((p, i) => p.page_index !== i))) throw new ContractError("page sequence");
   const findings = array(o.findings, item => finding(item, pages));
   if (new Set(findings.map(f => f.id)).size !== findings.length) throw new ContractError("duplicate findings");
+  const investigations = o.investigations === undefined ? [] : array(o.investigations, investigation);
+  if (investigations.some(item => !findings.some(f => f.id === item.finding_id))
+      || new Set(investigations.map(item => item.finding_id)).size !== investigations.length) {
+    throw new ContractError("investigation finding scope");
+  }
   const s = o.saqr == null ? null : object(o.saqr);
   return {
-    id, status: status(o.status), extraction: o.extraction === null ? null : object(o.extraction), findings,
+    id, status: status(o.status), extraction: o.extraction === null ? null : object(o.extraction), findings, investigations,
+    source_evidence: sourceEvidence(o.source_evidence),
     ...(batchId === undefined ? {} : { batch_id: batchId }),
     ...(o.invoice_number === undefined ? {} : { invoice_number: nullable(o.invoice_number) }),
     ...(pages === undefined ? {} : { pages }),

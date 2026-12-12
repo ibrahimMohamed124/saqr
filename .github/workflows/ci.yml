@@ -91,6 +91,24 @@ jobs:
       - name: Run API tests
         run: uv run pytest
 
+      - name: Run synthetic OCR and reliability smoke (oracle-labelled; no LLM)
+        run: |
+          set -o pipefail
+          mkdir -p data/eval-ci
+          uv run python -m app.services.evaluation_harness \
+            --ocr-oracle --output-dir data/eval-ci \
+            --case TC01 --case TC02 --case TC08 \
+            | tee data/eval-ci/report.json
+
+      - name: Upload synthetic OCR and reliability evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: saqr-synthetic-ocr-reliability
+          path: api/data/eval-ci/
+          retention-days: 14
+          if-no-files-found: error
+
   frontend:
     name: Frontend · Node.js 26
     runs-on: ubuntu-latest
