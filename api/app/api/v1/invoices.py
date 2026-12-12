@@ -30,7 +30,6 @@ from app.models.enums import (
 from app.models.finding import InvoiceFinding
 from app.models.invoice import CheckRecord, Invoice, InvoicePage, ProcessingAttempt
 from app.schemas.finding import FindingEvidenceRead, FindingRead, InvoiceBoxRead
-from app.schemas.invoice import InvoiceDetailRead, InvoicePageRead, PageMime, SaqrMood, SaqrRead
 from app.schemas.investigation import (
     InvestigationActionRead,
     InvestigationRead,
@@ -39,6 +38,7 @@ from app.schemas.investigation import (
     ToolNameRead,
     ToolOutcomeRead,
 )
+from app.schemas.invoice import InvoiceDetailRead, InvoicePageRead, PageMime, SaqrMood, SaqrRead
 from app.schemas.processing import InvoiceRetryReceipt
 from app.schemas.uploads import CheckRecordReceipt
 from app.services.private_storage import PrivateFileStorage
