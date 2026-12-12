@@ -65,3 +65,80 @@ describe("private raster transport", () => {
     await expect(createHttpApi("https://example.invalid", fetcher).getInvoicePage("invoice", 0)).rejects.toBeInstanceOf(ContractError);
   });
 });
+
+
+function sourceEvidence() {
+  const field = {
+    field_key: "invoice_number",
+    status: "corroborated",
+    confidence_pct: 93,
+    explicit_aed: false,
+    box: {
+      field_key: "invoice_number", page: 0, x: .1, y: .2,
+      width: .3, height: .04, confidence: .93,
+    },
+  };
+  const pass = {
+    policy_version: "r2-source-gate-v1",
+    r2_ready: false,
+    table_status: "unsupported",
+    fields: [field, {
+      field_key: "supplier.trn", status: "not_observed",
+      confidence_pct: null, explicit_aed: false, box: null,
+    }],
+  };
+  return {
+    policy_version: "r2-source-gate-v1",
+    first_pass: pass,
+    final_pass: pass,
+    ocr_error: null,
+    admitted_model_calls: 1,
+    retry_outcome: "not_needed_or_unsupported",
+  };
+}
+
+describe("independent source evidence contract", () => {
+  it("decodes redacted per-field corroboration and exact source geometry", () => {
+    const input = { ...detail(), source_evidence: sourceEvidence() };
+    const decoded = decodeInvoice(input);
+    expect(decoded.source_evidence?.final_pass.fields[0]).toMatchObject({
+      field_key: "invoice_number",
+      status: "corroborated",
+      confidence_pct: 93,
+      box: { field_key: "invoice_number", page: 0, confidence: .93 },
+    });
+    expect(decoded.source_evidence?.final_pass.fields[1]).toMatchObject({
+      field_key: "supplier.trn",
+      status: "not_observed",
+      box: null,
+    });
+  });
+
+  it("rejects a source box for another field or a mismatched OCR score", () => {
+    const wrongField = sourceEvidence();
+    wrongField.final_pass.fields[0].box.field_key = "supplier.trn";
+    expect(() => decodeInvoice({ ...detail(), source_evidence: wrongField })).toThrow(ContractError);
+
+    const wrongScore = sourceEvidence();
+    wrongScore.final_pass.fields[0].box.confidence = .5;
+    expect(() => decodeInvoice({ ...detail(), source_evidence: wrongScore })).toThrow(ContractError);
+  });
+
+  it("rejects out-of-range OCR scores, duplicate fields and unsupported statuses", () => {
+    const wrongRange = sourceEvidence();
+    wrongRange.final_pass.fields[0].confidence_pct = 120;
+    expect(() => decodeInvoice({ ...detail(), source_evidence: wrongRange })).toThrow(ContractError);
+
+    const duplicate = sourceEvidence();
+    duplicate.final_pass.fields.push({ ...duplicate.final_pass.fields[0] });
+    expect(() => decodeInvoice({ ...detail(), source_evidence: duplicate })).toThrow(ContractError);
+
+    const invalidStatus = sourceEvidence();
+    invalidStatus.final_pass.fields[0].status = "verified_by_ai";
+    expect(() => decodeInvoice({ ...detail(), source_evidence: invalidStatus })).toThrow(ContractError);
+  });
+
+  it("keeps legacy and mock invoice responses valid without source evidence", () => {
+    expect(decodeInvoice(detail()).source_evidence).toBeNull();
+  });
+});
