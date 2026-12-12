@@ -176,7 +176,7 @@ function ReviewContent({ invoice }: { invoice: InvoiceDetail }) {
         {ready && invoice.findings.length ? invoice.findings.map((finding, index) => {
           const target = findingPage(finding);
           const canLocate = target !== null && !!invoice.pages?.some(page => page.page_index === target) && finding.field_key !== null;
-          const investigation = invoice.investigations.find(item => item.finding_id === finding.id);
+          const investigation = (invoice.investigations ?? []).find(item => item.finding_id === finding.id);
           return <FindingCard key={finding.id} finding={finding} index={index} canLocate={canLocate} investigation={investigation} locate={() => {
             if (target !== null) { setPageIndex(target); setSelected(finding.id); viewer.current?.scrollIntoView({ block: "start", behavior: "auto" }); }
           }} />;
