@@ -1,9 +1,9 @@
 import uuid
 
+from app.api.v1.invoices import _public_investigation
 from app.models.agent_run import AgentRun, AgentToolCall
 from app.models.enums import AgentRunStatus
 from app.schemas.investigation import InvestigationRead
-from app.api.v1.invoices import _public_investigation
 
 
 def make_run(
