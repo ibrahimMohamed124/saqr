@@ -80,7 +80,7 @@ This is a high-level view of the repository's processing boundaries. The Investi
 | Mobile web UI, client setup, camera capture, image/PDF selection, batch and invoice views | Implemented in the frontend; physical-device acceptance is still required |
 | Live scan preview | Experimental, explicit opt-in, development/test-oriented OCR hint only |
 | PostgreSQL models, migrations, private file storage and canonical pages | Backend implementation present; data APIs are not tenant-authorized |
-| Processing attempts, retry/recovery path and eight-invoice synthetic demo batch | Backend MVP implementation present; dispatch still uses in-process FastAPI background tasks |
+| Processing attempts, retry/recovery path and eight-invoice synthetic demo batch | Backend MVP implementation present; a lifespan-managed bounded in-process dispatcher runs with one API worker (not a durable external queue) |
 | R1–R4 checks and risk aggregation | Implemented as provisional, versioned engineering fixtures; not an approved FTA ruleset |
 | Investigator runtime and guarded recommendations | Runtime and guards are present; disabled by default, with real evidence-source integrations unavailable |
 | Client report API | Current-version, source-fingerprinted EN/AR summaries are implemented; supplier notes remain withheld and final policy/integration validation is pending |
@@ -191,7 +191,7 @@ Saqr is not ready for customer or production data.
 - **Provisional VAT rules:** R1–R4 thresholds, matching weights, and examples are engineering fixtures. They require review against authoritative FTA material, effective dates, exceptions, and approved product/legal policy.
 - **AI remains advisory:** the Investigator is disabled by default, its external evidence lookups are not available, and all generated text must remain grounded in server-owned facts.
 - **No automatic communications:** reports are prepared for the client's finance contact. Saqr does not send messages, and supplier notes are not currently generated.
-- **Operational limits:** invoice work uses in-process FastAPI background tasks. A durable external queue/worker, retention policy, production storage controls, and deployment sign-off remain release work.
+- **Operational limits:** invoice work uses a lifespan-managed bounded in-process dispatcher (default concurrency 2, maximum 8); FastAPI background tasks only provide a post-commit wake-up. Run one API worker. A durable external queue/worker, retention policy, production storage controls, and deployment sign-off remain release work.
 
 Do not disable the production authorization guard to make a deployment appear functional.
 
