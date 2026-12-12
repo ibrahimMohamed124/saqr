@@ -2085,6 +2085,60 @@ def test_i06_invoice_detail_contract(session: Session) -> None:
     session.add(initial_attempt)
     session.flush()
     invoice.current_attempt_id = initial_attempt.id
+    invoice.extracted_data_json["processing"].update({
+        "attempt_id": str(initial_attempt.id),
+        "source_evidence": {
+            "policy_version": "r2-source-gate-v1",
+            "first_pass": {
+                "policy_version": "r2-source-gate-v1",
+                "r2_ready": False,
+                "table_status": "low_confidence",
+                "fields": [
+                    {
+                        "field_key": "invoice_number",
+                        "status": "corroborated",
+                        "confidence_pct": 96.0,
+                        "explicit_aed": False,
+                        "box": {
+                            "field_key": "invoice_number", "page": 0, "x": 0.1,
+                            "y": 0.1, "width": 0.2, "height": 0.03,
+                            "confidence": 0.96,
+                        },
+                    },
+                    {
+                        "field_key": "supplier.trn", "status": "not_observed",
+                        "confidence_pct": None, "explicit_aed": False, "box": None,
+                    },
+                ],
+            },
+            "final_pass": {
+                "policy_version": "r2-source-gate-v1",
+                "r2_ready": False,
+                "table_status": "corroborated",
+                "fields": [
+                    {
+                        "field_key": "invoice_number",
+                        "status": "corroborated",
+                        "confidence_pct": 96.0,
+                        "explicit_aed": False,
+                        "box": {
+                            "field_key": "invoice_number", "page": 0, "x": 0.1,
+                            "y": 0.1, "width": 0.2, "height": 0.03,
+                            "confidence": 0.96,
+                        },
+                    },
+                    {
+                        "field_key": "supplier.trn", "status": "not_observed",
+                        "confidence_pct": None, "explicit_aed": False, "box": None,
+                    },
+                ],
+            },
+            "ocr_error": None,
+            "admitted_model_calls": 2,
+            "retry_outcome": "completed",
+        },
+        "raw_ocr_text": "PRIVATE OCR TRANSCRIPT MUST NOT BE RETURNED",
+    })
     finding.attempt_id = initial_attempt.id
     session.add(finding)
     session.flush()
@@ -2130,6 +2184,24 @@ def test_i06_invoice_detail_contract(session: Session) -> None:
             assert "file_key" not in payload["pages"][0]
             assert "private-internal-file-key" not in response.text
             assert payload["saqr"] is None
+            source_evidence = payload["source_evidence"]
+            assert source_evidence["policy_version"] == "r2-source-gate-v1"
+            assert source_evidence["first_pass"]["table_status"] == "low_confidence"
+            assert source_evidence["final_pass"]["table_status"] == "corroborated"
+            source_fields = {
+                item["field_key"]: item for item in source_evidence["final_pass"]["fields"]
+            }
+            assert source_fields["invoice_number"]["status"] == "corroborated"
+            assert source_fields["invoice_number"]["confidence_pct"] == 96.0
+            assert source_fields["invoice_number"]["box"]["confidence"] == 0.96
+            assert source_fields["supplier.trn"]["status"] == "not_observed"
+            assert source_fields["supplier.trn"]["box"] is None
+            assert source_evidence["retry_outcome"] == "completed"
+            assert source_evidence["admitted_model_calls"] == 2
+            assert "raw_ocr_text" not in response.text
+            assert "PRIVATE OCR TRANSCRIPT" not in response.text
+            assert "provider_trace" not in response.text
+            assert "prompt_version" not in response.text
 
             finding_payload = payload["findings"][0]
             assert finding_payload["id"] == str(finding.id)
@@ -2205,6 +2277,7 @@ def test_i06_invoice_detail_contract(session: Session) -> None:
             retried = http.get(f"/api/v1/invoices/{invoice.id}")
             assert retried.status_code == 200
             assert retried.json()["saqr"] is None
+            assert retried.json()["source_evidence"] is None
 
             missing = http.get(f"/api/v1/invoices/{uuid.uuid4()}")
             assert missing.status_code == 404
