@@ -191,6 +191,7 @@ def test_full_pipeline_investigator_and_bilingual_report(env: Env) -> None:
         for invoice in invoices:
             attempt = session.get(ProcessingAttempt, invoice.current_attempt_id)
             assert attempt is not None and attempt.status is ProcessingAttemptStatus.SUCCEEDED
+            assert invoice.extracted_data_json is not None
             processing_data = invoice.extracted_data_json["processing"]
             assert processing_data["attempt_id"] == str(invoice.current_attempt_id)
             source_evidence = processing_data["source_evidence"]
