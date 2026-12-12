@@ -231,7 +231,9 @@ def test_full_pipeline_investigator_and_bilingual_report(env: Env) -> None:
     # The invoice API exposes only current-attempt recommendations that passed the semantic
     # guard, plus redacted tool names/outcomes/durations. It never returns fact IDs or raw values.
     verified_run = next(run for run in runs if run.recommendation_verified)
-    verified_invoice = next(invoice for invoice in invoices if invoice.id == verified_run.invoice_id)
+    verified_invoice = next(
+        invoice for invoice in invoices if invoice.id == verified_run.invoice_id
+    )
     detail_response = client.get(f"/api/v1/invoices/{verified_invoice.id}")
     assert detail_response.status_code == 200
     detail_payload = detail_response.json()
