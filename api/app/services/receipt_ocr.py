@@ -166,10 +166,16 @@ def _match(
         if index >= len(header):
             confidence = max(confidence, source_value[index - len(header)].confidence)
         merged.append(replace(old, confidence=confidence))
+    summary_top = min(word.top for word in mapped_header + mapped_values)
+    summary_bottom = max(
+        word.top + word.height for word in mapped_header + mapped_values
+    )
+    total_top = min(word.top for word in total)
+    total_bottom = max(word.top + word.height for word in total)
+    overlaps_summary = total_top < summary_bottom and total_bottom > summary_top
     if (
         not all(_left_to_right(row) for row in (labels, amounts, total))
-        or max(word.top + word.height for word in total)
-        > min(word.top for word in mapped_header)
+        or overlaps_summary
     ):
         return None
     rate = int(Decimal(original_values[0].removesuffix("%")) * 100)
