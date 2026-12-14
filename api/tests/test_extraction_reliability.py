@@ -88,7 +88,8 @@ def receipt_candidate(
     warnings: list[str] | None = None,
     second_item_taxable_fils: int = 2500,
 ) -> InvoiceExtraction:
-    return candidate().model_copy(update={
+    return InvoiceExtraction.model_validate({
+        **candidate().model_dump(),
         "document_label": "Receipt",
         "invoice_number": "005",
         "line_items": [
@@ -122,7 +123,6 @@ def receipt_candidate(
         "grand_total_fils": grand_total_fils,
         "extraction_warnings": warnings or ["Invoice number not found"],
     })
-
 
 def receipt_block(*, total: str = "133.00") -> ReceiptBlock:
     header = tuple(OCRWord(
