@@ -48,7 +48,7 @@ def test_production_mode_blocks_data_routes_until_authorization_exists(monkeypat
     assert health.status_code == 200
     assert llm_health.status_code == 200
 
- 
+
 def test_production_cors_preflight_is_handled_before_authorization_guard(monkeypatch) -> None:
     from app.core.config import settings
 
