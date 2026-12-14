@@ -1,9 +1,14 @@
+import asyncio
 from __future__ import annotations
 
-import pytest
+from io import BytesIO
 
+import pytest
+from PIL import Image
+
+from app.integrations.llm_provider import VisionPage
 from app.integrations.ocr_tesseract import OCRPage, OCRWord
-from app.services.receipt_ocr import _match
+from app.services.receipt_ocr import _match, refine_receipt
 
 
 def _row(
@@ -100,3 +105,63 @@ def test_receipt_total_anchor_overlapping_vat_summary_is_rejected() -> None:
     )
 
     assert result is None
+
+
+
+def test_refine_receipt_builds_evidence_when_total_is_below_summary() -> None:
+    header, values, source_page, crop_page, _rect = _receipt_rows(total_top=350)
+    total = list(source_page.words[len(values):])
+    source_ocr = OCRPage(0, 1000, 800, tuple(values + total))
+
+    rect = (2, 190, 474, 299)
+
+    def to_crop(word: OCRWord) -> OCRWord:
+        return OCRWord(
+            word.text,
+            word.block,
+            word.paragraph,
+            word.line,
+            word.number,
+            round((word.left - rect[0]) * 1.5),
+            round((word.top - rect[1]) * 1.5),
+            round(word.width * 1.5),
+            round(word.height * 1.5),
+            word.confidence,
+        )
+
+    crop_ocr = OCRPage(
+        0,
+        708,
+        164,
+        tuple(to_crop(word) for word in (*header, *values)),
+    )
+
+    class Reader:
+        calls = 0
+
+        async def read_receipt_block(
+            self, page: VisionPage, *, timeout_seconds: float,
+        ) -> OCRPage:
+            self.calls += 1
+            assert timeout_seconds > 0
+            if self.calls == 1:
+                assert (page.width_px, page.height_px) == (1000, 800)
+                return source_ocr
+            assert (page.width_px, page.height_px) == (708, 164)
+            return crop_ocr
+
+    image = BytesIO()
+    Image.new("RGB", (1000, 800), "white").save(image, format="PNG")
+    source = VisionPage(0, "image/png", image.getvalue(), 1000, 800)
+    first_pass = OCRPage(0, 1000, 800, tuple(header + values))
+    reader = Reader()
+
+    result = asyncio.run(refine_receipt(
+        source, first_pass, reader, timeout_seconds=2, min_confidence=80,
+    ))
+
+    assert reader.calls == 2
+    assert result.receipt is not None
+    assert tuple(word.text for word in result.receipt.total) == (
+        "TOTAL", "IN", "AED", "133.00",
+    )
