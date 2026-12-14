@@ -8,7 +8,7 @@ from PIL import Image
 
 from app.integrations.execution_budget import ExecutionBudget, ExecutionLimits
 from app.integrations.llm_provider import LLMAdapter, LLMReply, LLMRequest, VisionPage
-from app.integrations.ocr_tesseract import OCRError, OCRPage, OCRWord
+from app.integrations.ocr_tesseract import OCRError, OCRPage, OCRWord, ReceiptBlock
 from app.schemas.extraction import InvoiceExtraction
 from app.services.canonical_pages import PageLimits
 from app.services.extraction import ExtractionService
@@ -80,6 +80,38 @@ def test_faithfully_wrong_vat_is_eligible_for_r2_without_repair() -> None:
     assert value.line_items[0].vat_amount_fils == 700
     assert any(box.field_key == "total_vat_fils" for box in result.boxes)
     assert not any(box.field_key == "supplier.trn" for box in result.boxes)
+
+
+def test_receipt_summary_is_exposed_without_passing_line_table_gate() -> None:
+    value = candidate().model_copy(update={
+        "line_items": [], "subtotal_fils": 12667, "total_vat_fils": 633,
+        "grand_total_fils": 13300,
+    })
+    header = tuple(OCRWord(
+        token, 1, 1, 1, index, index * 70, 300, 60, 18, 96,
+    ) for index, token in enumerate(
+        ("VAT", "Rate", "W/O", "VAT", "VAT", "Val.", "With", "VAT"), 1,
+    ))
+    values = tuple(OCRWord(
+        token, 1, 1, 2, index, index * 70, 330, 60, 18, 96,
+    ) for index, token in enumerate(("5.00%", "126.67", "6.33", "133.00"), 1))
+    total = tuple(OCRWord(
+        token, 1, 1, 3, index, index * 70, 370, 60, 18, 96,
+    ) for index, token in enumerate(("TOTAL", "IN", "AED", "133.00"), 1))
+    page = OCRPage(
+        0, 1000, 800, (), ReceiptBlock(header, values, total, rate_bps=500),
+    )
+
+    result = assess_reliability(value, (page,), min_confidence=80)
+
+    assert result.receipt_totals is not None
+    assert result.receipt_totals.subtotal_fils == 12667
+    assert result.receipt_totals.vat_fils == 633
+    assert result.receipt_totals.total_fils == 13300
+    assert result.receipt_totals.rate_bps == 500
+    assert result.receipt_totals.sum_matches
+    assert not result.r2_ready
+    assert result.table.status == "unsupported"
 
 
 @pytest.mark.parametrize("label", ["VAT total:", "VAT amount:"])

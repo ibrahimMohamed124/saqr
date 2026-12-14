@@ -26,6 +26,12 @@ describe("runtime wire validation", () => {
     expect(result.saqr?.line).toBe("Verified example");
     expect(result.findings[0].boxes).toEqual([geometry]);
   });
+  it("decodes a consistent receipt summary and rejects inconsistent totals", () => {
+    const summary = { subtotal_fils: 12667, vat_fils: 633, total_fils: 13300, rate_bps: 500, sum_matches: true };
+    expect(decodeInvoice({ ...detail(), status: "NEEDS_MANUAL_REVIEW", receipt_totals: summary }).receipt_totals).toEqual(summary);
+    expect(() => decodeInvoice({ ...detail(), receipt_totals: { ...summary, total_fils: 13301 } })).toThrow(ContractError);
+    expect(() => decodeInvoice({ ...detail(), receipt_totals: { ...summary, rate_bps: 10001 } })).toThrow(ContractError);
+  });
   it.each([false, undefined, "true", 1])("discards unverified line flag %s", flag => {
     expect(decodeInvoice({ ...detail(), saqr: { ...detail().saqr, line_verified: flag } }).saqr).toBeNull();
   });
