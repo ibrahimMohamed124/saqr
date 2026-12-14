@@ -291,7 +291,18 @@ def test_real_upload_tesseract_receipt_r2_and_page_read(
     detail_response = receipt_env.client.get(f"/api/v1/invoices/{invoice_id}")
     assert detail_response.status_code == 200, detail_response.text
     detail = detail_response.json()
-    assert detail["status"] == InvoiceStatus.READY.value
+    if detail["status"] != InvoiceStatus.READY.value:
+        with receipt_env.factory() as session:
+            stored_invoice = session.get(Invoice, invoice_id)
+            assert stored_invoice is not None
+            processing_state = stored_invoice.extracted_data_json["processing"]
+            diagnostics = {
+                "public_source_evidence": detail["source_evidence"],
+                "receipt_totals": processing_state.get("receipt_totals"),
+                "reliability_issues": processing_state.get("reliability_issues"),
+                "candidate_warnings": processing_state["candidate"].get("extraction_warnings"),
+            }
+        pytest.fail(f"Valid source fixture was not R2-ready: {diagnostics!r}")
     assert detail["invoice_number"] == "THERMAL-001"
     assert len(detail["pages"]) == 1
     assert detail["pages"][0]["width_px"] == 720
