@@ -1,10 +1,11 @@
+import asyncio
 from io import BytesIO
 
 import pytest
 from PIL import Image
 
 from app.integrations.llm_provider import VisionPage
-from app.integrations.ocr_tesseract import OCRPage, parse_tsv
+from app.integrations.ocr_tesseract import OCRPage, TesseractOCR, parse_tsv
 from app.schemas.extraction import InvoiceExtraction
 from app.services.canonical_pages import PageLimits, validate_pages
 from app.services.field_alignment import align_fields, observe_fields
@@ -174,3 +175,35 @@ def test_low_confidence_and_ambiguous_fields_keep_no_geometry() -> None:
     assert ambiguous_result.status == "ambiguous"
     assert ambiguous_result.confidence_pct is None
     assert ambiguous_result.box is None
+
+
+
+def test_tesseract_ocr_enhances_small_images_and_restores_canonical_coordinates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = image_page()
+
+    async def fake_tesseract(
+        args: list[str], data: bytes,
+    ) -> tuple[int, bytes, bytes]:
+        with Image.open(BytesIO(data)) as enhanced:
+            assert enhanced.mode == "L"
+            assert enhanced.size == (3000, 2400)
+        tsv = (
+            HEADER
+            + "5\\t1\\t1\\t1\\t1\\t1\\t60\\t120\\t30\\t24\\t96\\tBill\\n"
+        )
+        return 0, tsv.encode("utf-8"), b""
+
+    small = BytesIO()
+    Image.new("RGB", (1000, 800), (230, 225, 215)).save(small, format="PNG")
+    source = VisionPage(0, "image/png", small.getvalue(), 1000, 800)
+    monkeypatch.setattr("app.integrations.ocr_tesseract._run_tesseract", fake_tesseract)
+
+    result = asyncio.run(TesseractOCR("eng").read(source, timeout_seconds=2))
+
+    assert result.width_px == 1000
+    assert result.height_px == 800
+    assert len(result.words) == 1
+    word = result.words[0]
+    assert (word.left, word.top, word.width, word.height) == (20, 40, 10, 8)
