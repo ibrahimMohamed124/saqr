@@ -275,18 +275,19 @@ function ScanSession({ batch }: { batch: Batch }) {
 }
 
 export function BatchScanner() {
-  const params = useParams<{ batchId: string }>();
-  const query = useQuery(batchQuery(browserBatch, params.batchId));
+  const params = useParams<{ batchId?: string }>();
+  const batchId = typeof params.batchId === "string" ? params.batchId : "";
+  const query = useQuery(batchQuery(browserBatch, batchId));
   if (query.data) return <ScanSession key={query.data.id} batch={query.data} />;
 
-  const missing = query.error instanceof ApiError && query.error.status === 404;
+  const missing = !batchId || (query.error instanceof ApiError && query.error.status === 404);
   return (
     <AppShell header={<><SkipLink label="Skip to main content" /><BackHeader href="/clients" backLabel="Back to clients" title="Saqr." eyebrow="Invoice batch" /></>} footer={missing ? <PrimaryCTALink href="/clients">Choose client</PrimaryCTALink> : undefined}>
       <section className="grid gap-4">
         <h1 className="text-page font-extrabold">Scan invoices</h1>
-        {query.isError ? (
+        {(query.isError || missing) ? (
           <Card role="alert" className="grid gap-3">
-            <p className="text-row font-bold text-risk-high">{missing ? "Batch is no longer available." : "Couldn’t load the batch."}</p>
+            <p className="text-row font-bold text-risk-high">{missing ? "This batch link is invalid or no longer available." : "Couldn’t load the batch."}</p>
             {!missing && <Button variant="secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>Retry</Button>}
           </Card>
         ) : <Card role="status" className="grid gap-3"><p>Loading batch…</p><Skeleton className="h-32" /></Card>}

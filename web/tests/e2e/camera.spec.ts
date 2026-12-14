@@ -46,7 +46,7 @@ test("unsupported camera retains file fallback and refresh does not create a new
   await expect(page.getByRole("button", { name: "Choose files" })).toBeEnabled();
   const url = page.url();
   await page.reload();
-  await expect(page.getByText("Batch is no longer available.")).toBeVisible();
+  await expect(page.getByText("This batch link is invalid or no longer available.")).toBeVisible();
   expect(page.url()).toBe(url);
 });
 

@@ -127,7 +127,8 @@ function ReportPage({ batchId, demo }: { batchId: string; demo: boolean }) {
       setPreparing(false);
     }
   }
-  const pending = batch.isPending || batch.isFetching || (eligible && !!batch.data?.client_id && (clients.isPending || clients.isFetching)) || (!!client && (report.isPending || report.isFetching));
+  const invalidBatchId = batchId.length === 0;
+  const pending = !invalidBatchId && (batch.isPending || batch.isFetching || (eligible && !!batch.data?.client_id && (clients.isPending || clients.isFetching)) || (!!client && (report.isPending || report.isFetching)));
   const footer = view && !preview ? <PrimaryCTA onClick={() => { setSelectedLocale("en"); setPreview(true); }}>Preview report</PrimaryCTA>
     : client && needsPreparation && !uncertain ? <PrimaryCTA disabled={preparing} onClick={() => void prepare()}>{preparing ? labels.preparing : labels.prepare}</PrimaryCTA> : undefined;
 
@@ -137,7 +138,7 @@ function ReportPage({ batchId, demo }: { batchId: string; demo: boolean }) {
     <section className="grid min-w-0 content-start gap-5" aria-labelledby="report-title" lang={locale} dir={locale === "ar" ? "rtl" : "ltr"}>
       <h1 id="report-title" className="text-page font-extrabold tracking-[-0.03em]">{preview ? labels.title : "Report to client"}</h1>
       {pending && <Card role="status"><p className="text-support text-muted">{labels.loading}</p></Card>}
-      {!pending && batch.isError && <Card role="alert" className="grid gap-3"><p>{labels.batchError}</p><Button variant="secondary" onClick={() => void batch.refetch()}>{labels.retry}</Button></Card>}
+      {!pending && (batch.isError || invalidBatchId) && <Card role="alert" className="grid gap-3"><p>{labels.batchError}</p>{!invalidBatchId && <Button variant="secondary" onClick={() => void batch.refetch()}>{labels.retry}</Button>}</Card>}
       {!pending && !batch.isError && !eligible && <Card><p className="text-support">{labels.ineligible}</p></Card>}
       {!pending && eligible && !client && <Card role="alert" className="grid gap-3"><p>{labels.clientError}</p><Button variant="secondary" onClick={() => void Promise.all([batch.refetch(), clients.refetch()])}>{labels.refresh}</Button></Card>}
       {client && !preview && <Recipient client={client}/>}
@@ -170,7 +171,8 @@ function ReportPage({ batchId, demo }: { batchId: string; demo: boolean }) {
 }
 
 export function ClientReportScreen() {
-  const { batchId } = useParams<{ batchId: string }>();
+  const params = useParams<{ batchId?: string }>();
+  const batchId = typeof params.batchId === "string" ? params.batchId : "";
   const demo = useSearchParams().get("demo") === "1";
   return <ReportPage key={batchId} batchId={batchId} demo={demo}/>;
 }
