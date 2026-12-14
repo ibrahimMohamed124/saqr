@@ -177,7 +177,6 @@ def test_low_confidence_and_ambiguous_fields_keep_no_geometry() -> None:
     assert ambiguous_result.box is None
 
 
-
 def test_tesseract_ocr_enhances_small_images_and_restores_canonical_coordinates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
