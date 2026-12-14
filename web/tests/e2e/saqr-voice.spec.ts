@@ -44,7 +44,7 @@ test("verified Saqr speech requires a tap, highlights the matching field, preser
   await page.getByRole("link", { name: "Open DEMO-006" }).click();
   await expect(page.getByRole("heading", { name: "Needs review" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Listen to Saqr" })).toBeVisible();
-  await expect(page.getByText("I couldn\'t verify all the evidence. Please review the original invoice before taking action.")).toBeVisible();
+  await expect(page.getByRole("main").getByText("I couldn\'t verify all the evidence. Please review the original invoice before taking action.")).toBeVisible();
   await page.getByRole("button", { name: "Listen to Saqr" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-spoken", "I couldn\'t verify all the evidence. Please review the original invoice before taking action.");
   await expect(page.locator("[data-field-overlay]:visible")).toHaveCount(0);

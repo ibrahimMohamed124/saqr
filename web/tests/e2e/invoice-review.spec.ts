@@ -21,7 +21,7 @@ test("demo second-page finding locates original VAT and missing TRN never invent
   await page.getByRole("link", { name: "Back to batch" }).click();
   await expect(page.getByRole("heading", { name: "Batch results" })).toBeVisible();
   await page.getByRole("link", { name: "Open DEMO-002" }).click();
-  await expect(page.getByText("No confirmed location in the document.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByText("No confirmed location in the document.", { exact: true })).toBeVisible();
   await expect(page.locator("[data-field-overlay]")).toHaveCount(0);
 });
 

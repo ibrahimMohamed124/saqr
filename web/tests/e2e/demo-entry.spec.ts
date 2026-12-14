@@ -11,5 +11,5 @@ test("demo button opens eight prepared invoices and shows terminal progress", as
   await expect(page.getByText(/1,250\.00/)).toBeVisible();
   await expect(page.getByText(/mock mode|coming next/i)).toHaveCount(0);
   await page.reload();
-  await expect(page.getByText("Batch is no longer available.")).toBeVisible();
+  await expect(page.getByText("This batch link is invalid or no longer available.")).toBeVisible();
 });
