@@ -1,5 +1,10 @@
-// Provisional frontend wire contract. Reconcile with backend OpenAPI before live integration.
+// Deployment-invariant upload limits; kept in sync with api/app/core/config.py.
 export const MAX_BATCH_INVOICES = 20;
+export const MAX_UPLOAD_FILE_BYTES = 20 * 1024 * 1024;
+export const MAX_UPLOAD_REQUEST_FILE_BYTES = 20 * 1024 * 1024;
+export const MAX_UPLOAD_PAGES = 30;
+// Private canonical page response ceiling; separate from the upload request budget.
+export const MAX_INVOICE_PAGE_BYTES = 20 * 1024 * 1024;
 export const invoiceStatuses = ["UPLOADED", "EXTRACTING", "VALIDATING", "CHECKING_RULES", "INVESTIGATING", "READY", "NEEDS_MANUAL_REVIEW", "FAILED"] as const;
 export type InvoiceStatus = typeof invoiceStatuses[number];
 export const batchStatuses = ["CREATED", "PROCESSING", "COMPLETED", "COMPLETED_WITH_REVIEW", "FAILED"] as const;

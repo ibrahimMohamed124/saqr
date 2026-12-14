@@ -43,7 +43,6 @@ jobs:
       WEB_ORIGIN: http://localhost:3000
       DATABASE_URL: postgresql+psycopg://saqr:saqr_test@localhost:5432/saqr_test
       UPLOAD_DIR: ./data/uploads
-      MAX_BATCH_INVOICES: "20"
       LLM_PROVIDER: mock
       TTS_ENABLED: "false"
       RULESET_PATH: app/rules/config.yaml

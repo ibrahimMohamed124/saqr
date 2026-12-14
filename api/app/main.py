@@ -49,14 +49,6 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[settings.web_origin],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -99,6 +91,17 @@ async def request_id_middleware(request: Request, call_next):  # type: ignore[no
         )
     response.headers["X-Request-ID"] = request_id
     return response
+
+
+# Register CORS after the request middleware so Starlette places it outermost.
+# It must answer preflight requests and decorate even the production 503 guard response.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[settings.web_origin],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.exception_handler(ApiError)

@@ -69,16 +69,17 @@ def safe_display_filename(filename: str | None) -> str:
 
 
 def detect_mime(prefix: bytes) -> str:
-    # PDF readers are required to accept a header in the first 1024 bytes, not
-    # necessarily at byte zero. The full document is still parsed below.
-    if b"%PDF-" in prefix[:1024]:
-        return "application/pdf"
+    # Recognize raster formats from their leading magic bytes first. Metadata
+    # segments may legally contain strings such as "%PDF-" without being PDFs.
     if prefix.startswith(b"\xff\xd8\xff"):
         return "image/jpeg"
     if prefix.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
     if len(prefix) >= 12 and prefix[:4] == b"RIFF" and prefix[8:12] == b"WEBP":
         return "image/webp"
+    # PDF readers accept a header within the first 1024 bytes, not only at byte zero.
+    if b"%PDF-" in prefix[:1024]:
+        return "application/pdf"
     raise ApiError(UPLOAD_TYPE_NOT_ALLOWED, "Upload a supported PDF, JPEG, PNG or WebP file.", 415)
 
 

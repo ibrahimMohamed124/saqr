@@ -17,7 +17,7 @@ import { invoiceMood } from "@/lib/saqr-mood";
 import { getBrowserApi } from "@/lib/api";
 import { invoiceQuery, isTerminal } from "@/lib/api/queries";
 import type { FieldBox, Finding, InvoiceDetail, InvoiceInvestigation, InvestigationToolName, SourceEvidence } from "@/lib/api/contracts";
-import { findingPage } from "@/lib/invoice-review";
+import { findingPage, groupFindingsForDisplay } from "@/lib/invoice-review";
 import { invoiceNarration } from "@/lib/saqr-narration";
 import { ApiError } from "@/lib/api/http";
 import { formatMoney } from "@/lib/format-money";
@@ -28,6 +28,12 @@ const ruleTitles: Record<string, string> = {
   R2_VAT_ARITHMETIC: "VAT calculation",
   R3_CHECK_RECORD: "Supporting record",
   R4_POSSIBLE_DUPLICATE: "Possible duplicate",
+};
+
+const findingFieldTitles: Record<string, string> = {
+  "totals.subtotal_fils": "Subtotal mismatch",
+  "totals.total_vat_fils": "VAT total mismatch",
+  "totals.grand_total_fils": "Grand total mismatch",
 };
 
 const investigationToolLabels: Record<InvestigationToolName, string> = {
@@ -98,11 +104,25 @@ function InvestigationAudit({ investigation }: { investigation: InvoiceInvestiga
   );
 }
 
-function FindingCard({ finding, index, locate, canLocate, investigation }: { finding: Finding; index: number; locate: () => void; canLocate: boolean; investigation?: InvoiceInvestigation }) {
-  return (
-    <Card className="grid gap-3">
+function FindingCard({ finding, index, locate, canLocate, investigation, grouped = false }: {
+  finding: Finding;
+  index: number;
+  locate: () => void;
+  canLocate: boolean;
+  investigation?: InvoiceInvestigation;
+  grouped?: boolean;
+}) {
+  const heading = grouped
+    ? findingFieldTitles[finding.field_key ?? ""] ?? "Arithmetic mismatch"
+    : `${index + 1}. ${ruleTitles[finding.rule_id] ?? "Invoice finding"}`;
+  const content = (
+    <div className={grouped
+      ? "grid gap-3 border-t border-divider pt-3 first:border-t-0 first:pt-0"
+      : "grid gap-3"}>
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 className="min-w-0 flex-1 break-words text-row font-extrabold">{index + 1}. {ruleTitles[finding.rule_id] ?? "Invoice finding"}</h3>
+        {grouped
+          ? <h4 className="min-w-0 flex-1 break-words text-row font-extrabold">{heading}</h4>
+          : <h3 className="min-w-0 flex-1 break-words text-row font-extrabold">{heading}</h3>}
         <StatusBadge tone={finding.status === "ACCEPTED" ? "neutral" : finding.severity === "HIGH" ? "high" : "medium"} label={finding.status === "ACCEPTED" ? "Accepted" : finding.severity === "HIGH" ? "High" : "Medium"} />
       </div>
       <p className="break-words text-body">{finding.message}</p>
@@ -114,8 +134,9 @@ function FindingCard({ finding, index, locate, canLocate, investigation }: { fin
       {investigation && <InvestigationAudit investigation={investigation} />}
       {canLocate ? <Button variant="secondary" aria-label={`Locate finding ${index + 1}`} onClick={locate}>Locate on invoice</Button>
         : finding.status === "OPEN" && <p className="text-support text-muted">No confirmed location in the document.</p>}
-    </Card>
+    </div>
   );
+  return grouped ? content : <Card className="grid gap-3">{content}</Card>;
 }
 
 function ReviewFields({ invoice }: { invoice: InvoiceDetail }) {
@@ -262,6 +283,7 @@ function ReviewContent({ invoice }: { invoice: InvoiceDetail }) {
   const effectivePage = Math.min(pageIndex, Math.max(0, (invoice.pages?.length ?? 1) - 1));
   const ready = invoice.status === "READY";
   const narration = invoiceNarration(invoice);
+  const findingGroups = groupFindingsForDisplay(invoice.findings);
   const manual = invoice.status === "NEEDS_MANUAL_REVIEW";
   const failed = invoice.status === "FAILED";
   const title = manual ? "Needs review" : failed ? "Processing failed" : ready ? "Invoice detail" : "Checking invoice";
@@ -308,13 +330,29 @@ function ReviewContent({ invoice }: { invoice: InvoiceDetail }) {
       )}
       <section aria-labelledby="findings-title" className="grid min-w-0 gap-3">
         <h2 id="findings-title" className="text-title font-extrabold">Findings</h2>
-        {ready && invoice.findings.length ? invoice.findings.map((finding, index) => {
-          const target = findingPage(finding);
-          const canLocate = target !== null && !!invoice.pages?.some(page => page.page_index === target) && finding.field_key !== null;
-          const investigation = (invoice.investigations ?? []).find(item => item.finding_id === finding.id);
-          return <FindingCard key={finding.id} finding={finding} index={index} canLocate={canLocate} investigation={investigation} locate={() => {
-            if (target !== null) { setPageIndex(target); setSelected(finding.id); setSelectedSourceBox(null); viewer.current?.scrollIntoView({ block: "start", behavior: "auto" }); }
-          }} />;
+        {ready && invoice.findings.length ? findingGroups.map(group => {
+          const groupedR2 = group.rule_id === "R2_VAT_ARITHMETIC" && group.items.length > 1;
+          const cards = group.items.map(({ finding, index }) => {
+            const target = findingPage(finding);
+            const canLocate = target !== null && !!invoice.pages?.some(page => page.page_index === target) && finding.field_key !== null;
+            const investigation = (invoice.investigations ?? []).find(item => item.finding_id === finding.id);
+            return <FindingCard key={finding.id} finding={finding} index={index} grouped={groupedR2}
+              canLocate={canLocate} investigation={investigation} locate={() => {
+                if (target !== null) { setPageIndex(target); setSelected(finding.id); setSelectedSourceBox(null); viewer.current?.scrollIntoView({ block: "start", behavior: "auto" }); }
+              }} />;
+          });
+          return groupedR2 ? (
+            <Card key={group.key} className="grid gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-row font-extrabold">VAT calculation</h3>
+                <span className="text-label text-muted">{group.items.length} separate comparisons</span>
+              </div>
+              <p className="text-support text-muted">
+                Related subtotal, VAT and grand-total checks are grouped here. Each comparison keeps its own evidence, severity and review status.
+              </p>
+              <div className="grid gap-3">{cards}</div>
+            </Card>
+          ) : cards;
         }) : <Card><p className="text-support text-muted">{ready ? "No findings were returned for this invoice." : "Verified findings are not available."}</p></Card>}
       </section>
     </section>

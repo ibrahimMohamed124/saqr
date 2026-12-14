@@ -6,8 +6,8 @@
 
 - Allow only explicitly supported image and PDF MIME types.
 - Validate file signatures/content; do not trust filename extensions or client-provided MIME type alone.
-- Enforce the 20-invoice batch cap plus configurable per-file byte/page limits.
-- Current engineering defaults are 20 MiB/file and 30 PDF pages; canonical page rendering is bounded to 20 megapixels/page to limit decompression/render memory. The product brief did not define these operational limits.
+- Enforce deployment-invariant limits: 20 invoices/batch, 20 MiB/file and aggregate file bytes per upload request, and 30 PDF pages.
+- These are fixed cross-stack contract values (not environment overrides), mirrored by the web contract module and backend settings. Change them only through a coordinated, versioned API/UI update. Canonical page rendering remains bounded to 20 megapixels/page for resource safety.
 - Generate server-side storage names. Never use untrusted filenames as paths.
 - Store uploaded files outside the public web root.
 - Resize phone images on-device while preserving orientation and legible text; avoid compression that harms OCR quality.
@@ -135,9 +135,6 @@ API_BASE_URL=https://<api-host>
 WEB_ORIGIN=https://<web-host>
 DATABASE_URL=postgresql+psycopg://<user>:<password>@<host>:5432/<database>
 UPLOAD_DIR=/data/uploads
-MAX_BATCH_INVOICES=20
-MAX_UPLOAD_BYTES=20971520
-MAX_UPLOAD_PAGES=30
 LLM_PROVIDER=<openai-or-anthropic>
 LLM_API_KEY=<secret>
 LLM_MODEL=<vision-and-tool-capable-model>
@@ -148,6 +145,8 @@ ELEVENLABS_API_KEY=<secret>
 RULESET_PATH=app/rules/config.yaml
 LOG_LEVEL=INFO
 ```
+
+Do not define `MAX_BATCH_INVOICES`, `MAX_UPLOAD_BYTES` or `MAX_UPLOAD_PAGES` in the deployment environment; these values are fixed in code and mirrored by the frontend contract.
 
 Use platform secret settings or a secret manager. Keep the same Pydantic settings model for local development and deployment. `TTS_ENABLED` is false in the P0 baseline; enable when P1 voice is implemented.
 
