@@ -122,6 +122,7 @@ def _thermal_receipt_png(*, total_anchor: str = "105.50") -> bytes:
     bold = ImageFont.truetype(str(bold_path), 30)
     small = ImageFont.truetype(str(regular_path), 25)
     bold_small = ImageFont.truetype(str(bold_path), 25)
+    summary_values = ImageFont.truetype(str(bold_path), 40)
 
     lines = [
         ("FALCON OFFICE SUPPLIES LLC", bold),
@@ -135,7 +136,7 @@ def _thermal_receipt_png(*, total_anchor: str = "105.50") -> bytes:
         ("--------------------------------", small),
         ("VAT SUMMARY", bold),
         ("VAT Rate W/O VAT VAT Val. WITH VAT", bold_small),
-        ("5% 100.00 5.50 105.50", bold),
+        ("5% 100.00 5.50 105.50", summary_values),
         (f"TOTAL IN AED {total_anchor}", bold),
         ("--------------------------------", small),
         ("THANK YOU", regular),
@@ -144,7 +145,7 @@ def _thermal_receipt_png(*, total_anchor: str = "105.50") -> bytes:
     for index, (value, font) in enumerate(lines):
         draw.text((x, y), value, font=font, fill=(18, 18, 18), stroke_width=0)
         # Keep the item description/value pair on adjacent OCR lines in one Tesseract block.
-        y += 38 if index == 6 else (61 if font in (regular, bold) else 56)
+        y += 38 if index == 6 else (61 if font in (regular, bold, summary_values) else 56)
 
     image = image.filter(ImageFilter.GaussianBlur(radius=0.12))
     output = BytesIO()
@@ -300,7 +301,9 @@ def test_real_upload_tesseract_receipt_r2_and_page_read(
                 "public_source_evidence": detail["source_evidence"],
                 "receipt_totals": processing_state.get("receipt_totals"),
                 "reliability_issues": processing_state.get("reliability_issues"),
-                "candidate_warnings": processing_state["candidate"].get("extraction_warnings"),
+                "candidate_warnings": stored_invoice.extracted_data_json["candidate"].get(
+                    "extraction_warnings",
+                ),
             }
         pytest.fail(f"Valid source fixture was not R2-ready: {diagnostics!r}")
     assert detail["invoice_number"] == "THERMAL-001"
