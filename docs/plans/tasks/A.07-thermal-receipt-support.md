@@ -1,9 +1,9 @@
 # A.07 — Thermal receipt extraction and evidence
 
 - Owner: Shared (OCR/API), with Ibrahim review for the R2 evidence boundary | P0
-- Status: Implemented locally; review and branch handoff pending.
-- Base: canonical `main` at `9f6917a`; branch `codex/thermal-receipt-support`; no PR opened.
-- Last verified checkpoint: collaboration preflight passed against canonical main; no upstream or fork open-PR overlaps found.
+- Status: Draft PR #46 open; review pending.
+- Base: canonical `main` at `9f6917a`; branch `codex/thermal-receipt-only`; [PR #46](https://github.com/ibrahimMohamed124/saqr/pull/46).
+- Last verified checkpoint: PR preflight passed against canonical main; no open-PR overlaps found. The Roxy fork rejected mirror synchronization and branch push for lack of write permission, so the requested draft PR targets canonical main.
 
 ## Objective and references
 
