@@ -17,36 +17,52 @@ export const queryKeys = {
   report: (id: string, locale: Locale) => ["report", id, locale] as const,
 };
 
+function usableId(id: string | null | undefined): string {
+  return typeof id === "string" ? id : "";
+}
+
 export function clientsQuery(api: Pick<SaqrApi, "listClients">) {
   return queryOptions({ queryKey: queryKeys.clients(), queryFn: ({ signal }) => api.listClients(signal) });
 }
 
-export function batchQuery(api: Pick<SaqrApi, "getBatch">, id: string) {
+export function batchQuery(api: Pick<SaqrApi, "getBatch">, id: string | null | undefined) {
+  const batchId = usableId(id);
   return queryOptions({
-    queryKey: queryKeys.batch(id),
+    queryKey: queryKeys.batch(batchId),
     queryFn: async ({ signal }) => {
-      const batch = await api.getBatch(id, signal);
-      if (batch.id !== id) throw new ContractError("batch identity");
+      if (!batchId) throw new ContractError("batch identity");
+      const batch = await api.getBatch(batchId, signal);
+      if (batch.id !== batchId) throw new ContractError("batch identity");
       return batch;
     },
     refetchInterval: query => query.state.status === "error" ? false : batchPollInterval(query.state.data),
     refetchIntervalInBackground: false,
-    enabled: id.length > 0,
+    enabled: batchId.length > 0,
   });
 }
-export function invoiceQuery(api: Pick<SaqrApi, "getInvoice">, id: string) {
+export function invoiceQuery(api: Pick<SaqrApi, "getInvoice">, id: string | null | undefined) {
+  const invoiceId = usableId(id);
   return queryOptions({
-    queryKey: queryKeys.invoice(id),
+    queryKey: queryKeys.invoice(invoiceId),
     queryFn: async ({ signal }) => {
-      const detail = await api.getInvoice(id, signal);
-      if (detail.id !== id) throw new ContractError("invoice identity");
+      if (!invoiceId) throw new ContractError("invoice identity");
+      const detail = await api.getInvoice(invoiceId, signal);
+      if (detail.id !== invoiceId) throw new ContractError("invoice identity");
       return detail;
     },
-    enabled: id.length > 0,
+    enabled: invoiceId.length > 0,
     refetchInterval: query => query.state.status !== "error" && query.state.data && !isTerminal(query.state.data.status) ? 1000 : false,
     refetchIntervalInBackground: false,
   });
 }
-export function reportQuery(api: SaqrApi, id: string, locale: Locale) {
-  return queryOptions({ queryKey: queryKeys.report(id, locale), queryFn: ({ signal }) => api.getReport(id, locale, signal), enabled: id.length > 0 });
+export function reportQuery(api: SaqrApi, id: string | null | undefined, locale: Locale) {
+  const batchId = usableId(id);
+  return queryOptions({
+    queryKey: queryKeys.report(batchId, locale),
+    queryFn: ({ signal }) => {
+      if (!batchId) throw new ContractError("report batch identity");
+      return api.getReport(batchId, locale, signal);
+    },
+    enabled: batchId.length > 0,
+  });
 }

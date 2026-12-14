@@ -91,7 +91,7 @@ function BatchPage({ batchId, isDemo }: { batchId: string; isDemo: boolean }) {
   const query = useQuery({ ...options, refetchInterval: retrying ? false : options.refetchInterval });
   const cache = useQueryClient();
   const batch = query.data;
-  const missing = query.error instanceof ApiError && query.error.status === 404;
+  const missing = !batchId || (query.error instanceof ApiError && query.error.status === 404);
   const view = batch ? batchPresentation(batch) : null;
   const narration = batch && !retrying ? batchNarration(batch) : null;
   const [filter, setFilter] = useState<BatchFilter>("all");
@@ -142,10 +142,10 @@ function BatchPage({ batchId, isDemo }: { batchId: string; isDemo: boolean }) {
     >
       <section aria-labelledby="batch-title" className="grid min-w-0 content-start gap-5">
         <h1 id="batch-title" className="text-page font-extrabold tracking-[-0.03em]">{view?.terminal && !query.isError ? "Batch results" : "Batch progress"}</h1>
-        {query.isPending && <Card role="status" className="grid gap-3"><p className="text-support text-muted">Loading invoices…</p><Skeleton className="h-32" /><Skeleton className="h-16" /></Card>}
-        {query.isError && (
+        {query.isPending && !missing && <Card role="status" className="grid gap-3"><p className="text-support text-muted">Loading invoices…</p><Skeleton className="h-32" /><Skeleton className="h-16" /></Card>}
+        {(query.isError || missing) && (
           <Card role="alert" className="grid gap-3">
-            <p className="text-row font-bold text-risk-high">{missing ? "Batch is no longer available." : "Couldn’t load the batch."}</p>
+            <p className="text-row font-bold text-risk-high">{missing ? "This batch link is invalid or no longer available." : "Couldn’t load the batch."}</p>
             {!missing && <Button variant="secondary" disabled={query.isFetching || retrying !== null} onClick={() => void query.refetch()}>Retry</Button>}
           </Card>
         )}
@@ -215,7 +215,8 @@ function BatchPage({ batchId, isDemo }: { batchId: string; isDemo: boolean }) {
 }
 
 export function BatchProgress() {
-  const { batchId } = useParams<{ batchId: string }>();
+  const params = useParams<{ batchId?: string }>();
+  const batchId = typeof params.batchId === "string" ? params.batchId : "";
   const isDemo = useSearchParams().get("demo") === "1";
   return <BatchPage key={batchId} batchId={batchId} isDemo={isDemo} />;
 }

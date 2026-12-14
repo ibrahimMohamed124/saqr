@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
-import { batchPollInterval, batchQuery, clientsQuery, isTerminal, queryKeys } from "@/lib/api/queries";
+import { batchPollInterval, batchQuery, clientsQuery, invoiceQuery, isTerminal, queryKeys, reportQuery } from "@/lib/api/queries";
 import type { Batch, InvoiceStatus } from "@/lib/api/contracts";
 import { createMockApi } from "@/lib/api/mock";
 import { formatMoney } from "@/lib/format-money";
@@ -42,6 +42,9 @@ describe("query state", () => {
       const options = batchQuery(api, id);
       expect(options.refetchIntervalInBackground).toBe(false);
       expect(batchQuery(api, "").enabled).toBe(false);
+      expect(batchQuery(api, undefined).enabled).toBe(false);
+      expect(invoiceQuery(api, undefined).enabled).toBe(false);
+      expect(reportQuery(api, undefined, "en").enabled).toBe(false);
       const result = await client.fetchQuery(options);
       expect(result.id).toBe(id);
       expect(client.getQueryData(queryKeys.batch(id))).toEqual(result);
