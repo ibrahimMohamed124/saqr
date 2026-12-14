@@ -152,8 +152,9 @@ def receipt_page(*, total: str = "133.00") -> OCRPage:
     words = []
     for line_no, line in enumerate(source_lines, 1):
         for number, token in enumerate(line.split(), 1):
+            paragraph = 2 if line.startswith("1.00 x") else 1
             words.append(OCRWord(
-                token, 1, 1, line_no, number,
+                token, 1, paragraph, line_no, number,
                 30 + (number - 1) * 110, 20 + line_no * 30,
                 max(20, len(token) * 8), 18, 96,
             ))
