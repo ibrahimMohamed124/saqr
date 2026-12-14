@@ -82,25 +82,87 @@ def test_faithfully_wrong_vat_is_eligible_for_r2_without_repair() -> None:
     assert not any(box.field_key == "supplier.trn" for box in result.boxes)
 
 
-def test_receipt_summary_is_exposed_without_passing_line_table_gate() -> None:
-    value = candidate().model_copy(update={
-        "line_items": [], "subtotal_fils": 12667, "total_vat_fils": 633,
-        "grand_total_fils": 13300,
+def receipt_candidate(
+    *,
+    grand_total_fils: int = 13300,
+    warnings: list[str] | None = None,
+    second_item_taxable_fils: int = 2500,
+) -> InvoiceExtraction:
+    return candidate().model_copy(update={
+        "document_label": "Receipt",
+        "invoice_number": "005",
+        "line_items": [
+            {
+                "description": "Faith Kanyiri",
+                "quantity": 1.0,
+                "unit_price_fils": 7500,
+                "taxable_amount_fils": 7500,
+                "vat_rate": 5.0,
+                "vat_amount_fils": None,
+            },
+            {
+                "description": "Office supplies",
+                "quantity": 1.0,
+                "unit_price_fils": second_item_taxable_fils,
+                "taxable_amount_fils": second_item_taxable_fils,
+                "vat_rate": 5.0,
+                "vat_amount_fils": None,
+            },
+            {
+                "description": "Service fee",
+                "quantity": 1.0,
+                "unit_price_fils": 2667,
+                "taxable_amount_fils": 2667,
+                "vat_rate": 5.0,
+                "vat_amount_fils": None,
+            },
+        ],
+        "subtotal_fils": 12667,
+        "total_vat_fils": 633,
+        "grand_total_fils": grand_total_fils,
+        "extraction_warnings": warnings or ["Invoice number not found"],
     })
+
+
+def receipt_block(*, total: str = "133.00") -> ReceiptBlock:
     header = tuple(OCRWord(
-        token, 1, 1, 1, index, index * 70, 300, 60, 18, 96,
+        token, 1, 1, 1, index, (index - 1) * 110, 300, 60, 18, 96,
     ) for index, token in enumerate(
         ("VAT", "Rate", "W/O", "VAT", "VAT", "Val.", "With", "VAT"), 1,
     ))
     values = tuple(OCRWord(
-        token, 1, 1, 2, index, index * 70, 330, 60, 18, 96,
-    ) for index, token in enumerate(("5.00%", "126.67", "6.33", "133.00"), 1))
-    total = tuple(OCRWord(
-        token, 1, 1, 3, index, index * 70, 370, 60, 18, 96,
-    ) for index, token in enumerate(("TOTAL", "IN", "AED", "133.00"), 1))
-    page = OCRPage(
-        0, 1000, 800, (), ReceiptBlock(header, values, total, rate_bps=500),
-    )
+        token, 1, 1, 2, index, (index - 1) * 110, 330, 60, 18, 96,
+    ) for index, token in enumerate(("5.00%", "126.67", "6.33", total), 1))
+    total_words = tuple(OCRWord(
+        token, 1, 1, 3, index, (index - 1) * 110, 370, 60, 18, 96,
+    ) for index, token in enumerate(("TOTAL", "IN", "AED", total), 1))
+    return ReceiptBlock(header, values, total_words, rate_bps=500)
+
+
+def receipt_page(*, total: str = "133.00") -> OCRPage:
+    source_lines = [
+        "Bill # 005",
+        "Faith Kanyiri",
+        "1.00 x 75.00 75.00",
+        "Office supplies",
+        "1.00 x 25.00 25.00",
+        "Service fee",
+        "1.00 x 26.67 26.67",
+    ]
+    words = []
+    for line_no, line in enumerate(source_lines, 1):
+        for number, token in enumerate(line.split(), 1):
+            words.append(OCRWord(
+                token, 1, 1, line_no, number,
+                30 + (number - 1) * 110, 20 + line_no * 30,
+                max(20, len(token) * 8), 18, 96,
+            ))
+    return OCRPage(0, 1000, 800, tuple(words), receipt=receipt_block(total=total))
+
+
+def test_receipt_summary_and_two_line_items_can_pass_r2_evidence_gate() -> None:
+    value = receipt_candidate()
+    page = receipt_page()
 
     result = assess_reliability(value, (page,), min_confidence=80)
 
@@ -110,9 +172,57 @@ def test_receipt_summary_is_exposed_without_passing_line_table_gate() -> None:
     assert result.receipt_totals.total_fils == 13300
     assert result.receipt_totals.rate_bps == 500
     assert result.receipt_totals.sum_matches
-    assert not result.r2_ready
-    assert result.table.status == "unsupported"
+    assert result.table.status == "corroborated"
+    assert result.r2_ready
+    assert not result.issues
+    assert {
+        item.field_key for item in result.fields
+        if item.status == "corroborated"
+    } >= {"invoice_number", "subtotal_fils", "total_vat_fils", "grand_total_fils"}
+    assert {
+        box.field_key for box in result.boxes
+    } >= {"invoice_number", "subtotal_fils", "total_vat_fils", "grand_total_fils"}
 
+
+def test_receipt_arithmetic_mismatch_is_preserved_for_r2_not_rejected_as_ocr() -> None:
+    value = receipt_candidate(grand_total_fils=13400)
+    page = receipt_page(total="134.00")
+
+    result = assess_reliability(value, (page,), min_confidence=80)
+
+    assert result.receipt_totals is not None
+    assert not result.receipt_totals.sum_matches
+    assert result.receipt_totals.total_fils == 13400
+    assert result.table.status == "corroborated"
+    assert result.r2_ready
+
+
+def test_receipt_item_mismatch_or_subtotal_difference_keeps_manual_review() -> None:
+    value = receipt_candidate(second_item_taxable_fils=2600)
+    result = assess_reliability(value, (receipt_page(),), min_confidence=80)
+
+    assert result.receipt_totals is not None
+    assert result.table.status == "conflict"
+    assert not result.r2_ready
+    assert any(issue.field_key == "line_items" for issue in result.issues)
+
+
+def test_receipt_does_not_suppress_unrelated_extraction_warnings() -> None:
+    value = receipt_candidate(warnings=["Supplier TRN could not be read"])
+    result = assess_reliability(value, (receipt_page(),), min_confidence=80)
+
+    assert result.table.status == "corroborated"
+    assert not result.r2_ready
+    assert any(issue.field_key == "extraction_warnings" for issue in result.issues)
+
+
+def test_receipt_summary_does_not_bypass_missing_item_evidence() -> None:
+    value = receipt_candidate().model_copy(update={"line_items": []})
+    result = assess_reliability(value, (receipt_page(),), min_confidence=80)
+
+    assert result.receipt_totals is not None
+    assert result.table.status == "conflict"
+    assert not result.r2_ready
 
 @pytest.mark.parametrize("label", ["VAT total:", "VAT amount:"])
 @pytest.mark.parametrize("header_qty", ["Quantity", "Qty"])
