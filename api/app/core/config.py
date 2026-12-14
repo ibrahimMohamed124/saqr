@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import ClassVar
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -9,10 +10,10 @@ class Settings(BaseSettings):
     web_origin: str = "http://localhost:3000"
     database_url: str = "postgresql+psycopg://saqr:saqr_local_dev_only@localhost:5433/saqr"
     upload_dir: str = "./data/uploads"
-    max_batch_invoices: int = 20
-    # The PRD leaves the exact per-file byte limit to the team. Set it before enabling uploads.
-    max_upload_bytes: int = 20 * 1024 * 1024
-    max_upload_pages: int = 30
+    # Deployment-invariant upload contract; change only through a versioned cross-stack update.
+    max_batch_invoices: ClassVar[int] = 20
+    max_upload_bytes: ClassVar[int] = 20 * 1024 * 1024
+    max_upload_pages: ClassVar[int] = 30
     llm_provider: str = "mock"
     llm_model: str = ""
     llm_api_key: str = ""
