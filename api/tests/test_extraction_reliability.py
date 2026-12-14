@@ -71,6 +71,20 @@ def observed(lines: list[str] | None = None, *, confidence: float = 95) -> OCRPa
     return OCRPage(0, 1000, 800, tuple(words))
 
 
+def test_total_in_aed_label_corroborates_grand_total() -> None:
+    lines = rows()
+    lines[5] = "Total in AED: 157.00"
+
+    result = assess_reliability(candidate(), (observed(lines),), min_confidence=80)
+
+    grand_total = next(
+        item for item in result.fields if item.field_key == "grand_total_fils"
+    )
+    assert grand_total.status == "corroborated"
+    assert grand_total.explicit_aed
+    assert result.r2_ready
+
+
 def test_faithfully_wrong_vat_is_eligible_for_r2_without_repair() -> None:
     value = candidate()
     result = assess_reliability(value, (observed(),), min_confidence=80)
