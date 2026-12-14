@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -45,7 +45,7 @@ class ReceiptEnv:
     factory: sessionmaker[Session]
     client: TestClient
     settings: Settings
-    transport: "FixedExtractionTransport"
+    transport: FixedExtractionTransport
 
 
 class FixedExtractionTransport:
