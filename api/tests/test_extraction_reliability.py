@@ -207,6 +207,19 @@ def test_receipt_item_mismatch_or_subtotal_difference_keeps_manual_review() -> N
     assert any(issue.field_key == "line_items" for issue in result.issues)
 
 
+def test_receipt_requires_an_observed_item_vat_rate_for_r2() -> None:
+    value = receipt_candidate()
+    items = [
+        item.model_copy(update={"vat_rate": None}) if index == 0 else item
+        for index, item in enumerate(value.line_items)
+    ]
+    value = value.model_copy(update={"line_items": items})
+    result = assess_reliability(value, (receipt_page(),), min_confidence=80)
+
+    assert result.table.status == "conflict"
+    assert not result.r2_ready
+
+
 def test_receipt_does_not_suppress_unrelated_extraction_warnings() -> None:
     value = receipt_candidate(warnings=["Supplier TRN could not be read"])
     result = assess_reliability(value, (receipt_page(),), min_confidence=80)
