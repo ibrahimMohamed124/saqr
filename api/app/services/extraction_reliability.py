@@ -2,18 +2,22 @@
 
 import math
 from dataclasses import dataclass, replace
+from decimal import Decimal, InvalidOperation
 from time import monotonic
 from typing import Literal
 
 from app.integrations.llm_provider import ErrorCode, LLMError, VisionPage
 from app.integrations.ocr_tesseract import OCRErrorCode, OCRPage, OCRReader
 from app.schemas.extraction import InvoiceExtraction
+from app.schemas.source_evidence import ReceiptTotalsRead
 from app.services.canonical_pages import PageLimits
 from app.services.extraction import ExtractionResult, ExtractionService
 from app.services.field_alignment import (
     FieldBox,
     FieldObservation,
     TableObservation,
+    _money,
+    _normalize,
     observe_fields,
     observe_line_table,
 )
@@ -60,6 +64,41 @@ class ReliabilityAssessment:
     retry_fields: tuple[str, ...]
     can_reread: bool
     policy_version: str = RELIABILITY_POLICY_VERSION
+    receipt_totals: ReceiptTotalsRead | None = None
+
+
+def _receipt_totals(
+    candidate: InvoiceExtraction, pages: tuple[OCRPage, ...], min_confidence: float,
+) -> ReceiptTotalsRead | None:
+    if len(pages) != 1 or pages[0].receipt is None or candidate.currency != "AED":
+        return None
+    block = pages[0].receipt
+    if len(block.values) != 4 or len(block.total) != 4:
+        return None
+    explicit_total = _normalize(" ".join(word.text for word in block.total)).casefold()
+    if not explicit_total.startswith("total in aed "):
+        return None
+    if min(word.confidence for word in (*block.values, *block.total)) < min_confidence:
+        return None
+    subtotal = _money(block.values[1].text)
+    vat = _money(block.values[2].text)
+    total = _money(block.values[3].text)
+    if (
+        subtotal is None or vat is None or total is None
+        or candidate.subtotal_fils != subtotal
+        or candidate.total_vat_fils != vat
+        or candidate.grand_total_fils != total
+        or min(subtotal, vat, total) < 0
+    ):
+        return None
+    rate_token = _normalize(block.values[0].text).removesuffix("%")
+    try:
+        rate_bps = int(Decimal(rate_token) * 100)
+    except (InvalidOperation, ValueError):
+        return None
+    if not 0 <= rate_bps <= 10000:
+        return None
+    return ReceiptTotalsRead.compare(subtotal, vat, total, rate_bps)
 
 
 def assess_reliability(
@@ -112,6 +151,7 @@ def assess_reliability(
         issues=tuple(issues),
         retry_fields=tuple(sorted(retry_fields)),
         can_reread=bool(pages) and candidate.currency == "AED" and correctable,
+        receipt_totals=_receipt_totals(candidate, pages, min_confidence),
     )
 
 

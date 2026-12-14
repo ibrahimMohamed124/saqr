@@ -43,6 +43,7 @@ from app.rules.ruleset import Ruleset, load_ruleset
 from app.rules.types import InvoiceFacts
 from app.schemas.agent import FindingContext
 from app.schemas.extraction import InvoiceExtraction
+from app.schemas.source_evidence import ReceiptTotalsRead
 from app.services.canonical_pages import PageLimits
 from app.services.demo_fixtures import (
     DEMO_SEED_VERSION,
@@ -85,6 +86,40 @@ TERMINAL_INVOICE_STATUSES = frozenset({
     InvoiceStatus.NEEDS_MANUAL_REVIEW,
     InvoiceStatus.FAILED,
 })
+
+
+def receipt_totals_for(invoice: Invoice) -> ReceiptTotalsRead | None:
+    """Return only a validated receipt summary owned by the invoice's current attempt."""
+    if (
+        invoice.status is not InvoiceStatus.NEEDS_MANUAL_REVIEW
+        or invoice.current_attempt_id is None
+    ):
+        return None
+    root = invoice.extracted_data_json or {}
+    processing = root.get("processing")
+    if not isinstance(processing, dict) or processing.get("attempt_id") != str(
+        invoice.current_attempt_id
+    ):
+        return None
+    candidate = root.get("candidate")
+    if not isinstance(candidate, dict) or candidate.get("currency") != "AED":
+        return None
+    if any(
+        type(candidate.get(key)) is not int
+        for key in ("subtotal_fils", "total_vat_fils", "grand_total_fils")
+    ):
+        return None
+    try:
+        totals = ReceiptTotalsRead.model_validate(processing.get("receipt_totals"), strict=True)
+        expected = ReceiptTotalsRead.compare(
+            candidate["subtotal_fils"], candidate["total_vat_fils"],
+            candidate["grand_total_fils"], totals.rate_bps,
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+    if totals != expected:
+        return None
+    return totals
 RETRYABLE_ERROR_CODES = frozenset({
     "PROVIDER_TIMEOUT",
     "PROVIDER_UNAVAILABLE",
@@ -548,6 +583,11 @@ def _persist_success(
                     else None
                 ),
                 "ruleset_version": ruleset.version,
+                "receipt_totals": (
+                    assessment.receipt_totals.model_dump(mode="json")
+                    if assessment.receipt_totals is not None
+                    else None
+                ),
                 "extraction_complete": extraction_complete,
                 "provider": extraction.metadata.provider,
                 "model": extraction.metadata.actual_model or extraction.metadata.configured_model,

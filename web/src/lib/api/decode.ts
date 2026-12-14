@@ -1,4 +1,4 @@
-import { pageMimeTypes, batchStatuses, invoiceStatuses, MAX_BATCH_INVOICES, type Batch, type Client, type ClientReport, type FieldBox, type Finding, type InvoiceDetail, type InvoiceInvestigation, type SourceEvidence, type SourceEvidencePass, type SourceFieldEvidence, type InvoicePage, type InvoiceStatus, type InvoiceSummary, type UploadReceipt, type ReportEvent } from "./contracts";
+import { pageMimeTypes, batchStatuses, invoiceStatuses, MAX_BATCH_INVOICES, type Batch, type Client, type ClientReport, type FieldBox, type Finding, type InvoiceDetail, type InvoiceInvestigation, type ReceiptTotals, type SourceEvidence, type SourceEvidencePass, type SourceFieldEvidence, type InvoicePage, type InvoiceStatus, type InvoiceSummary, type UploadReceipt, type ReportEvent } from "./contracts";
 
 export class ContractError extends Error {
   constructor(field: string) { super("Invalid API response: " + field); this.name = "ContractError"; }
@@ -225,6 +225,20 @@ function sourceEvidence(v: unknown): SourceEvidence | null {
   };
 }
 
+function receiptTotals(v: unknown): ReceiptTotals | null {
+  if (v == null) return null;
+  const o = object(v);
+  const subtotal_fils = integer(o.subtotal_fils);
+  const vat_fils = integer(o.vat_fils);
+  const total_fils = integer(o.total_fils);
+  const rate_bps = integer(o.rate_bps);
+  if (rate_bps > 10_000 || typeof o.sum_matches !== "boolean"
+      || o.sum_matches !== (subtotal_fils + vat_fils === total_fils)) {
+    throw new ContractError("receipt totals consistency");
+  }
+  return { subtotal_fils, vat_fils, total_fils, rate_bps, sum_matches: o.sum_matches };
+}
+
 export function decodeInvoice(v: unknown): InvoiceDetail {
   const o = object(v), id = string(o.id);
   const batchId = o.batch_id === undefined ? undefined : string(o.batch_id);
@@ -246,6 +260,7 @@ export function decodeInvoice(v: unknown): InvoiceDetail {
   const s = o.saqr == null ? null : object(o.saqr);
   return {
     id, status: status(o.status), extraction: o.extraction === null ? null : object(o.extraction), findings, investigations,
+    receipt_totals: receiptTotals(o.receipt_totals),
     source_evidence: sourceEvidence(o.source_evidence),
     ...(batchId === undefined ? {} : { batch_id: batchId }),
     ...(o.invoice_number === undefined ? {} : { invoice_number: nullable(o.invoice_number) }),

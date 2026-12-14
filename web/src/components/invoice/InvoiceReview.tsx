@@ -278,6 +278,20 @@ function ReviewContent({ invoice }: { invoice: InvoiceDetail }) {
         const target = narration.focus;
         if (target) { setPageIndex(target.page); setSelected(target.id); setSelectedSourceBox(null); }
       }}/>}
+      {manual && invoice.receipt_totals && <Card aria-labelledby="receipt-totals-title" className="grid gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="receipt-totals-title" className="text-title font-extrabold">Receipt totals read</h2>
+          <span className="rounded-pill bg-surface-accent px-3 py-1 text-label font-bold">
+            {invoice.receipt_totals.sum_matches ? "Printed sum matches" : "Printed sum differs"}
+          </span>
+        </div>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-support">
+          <dt className="text-muted">Subtotal</dt><dd className="text-end font-semibold">{formatMoney(invoice.receipt_totals.subtotal_fils)}</dd>
+          <dt className="text-muted">VAT ({(invoice.receipt_totals.rate_bps / 100).toFixed(2)}% printed)</dt><dd className="text-end font-semibold">{formatMoney(invoice.receipt_totals.vat_fils)}</dd>
+          <dt className="font-bold">Total</dt><dd className="text-end font-bold">{formatMoney(invoice.receipt_totals.total_fils)}</dd>
+        </dl>
+        <p className="text-label text-muted">This checks the printed summary only. The invoice still needs manual review.</p>
+      </Card>}
       <div ref={viewer} className="min-w-0">
         <CanonicalPageViewer invoice={invoice} pageIndex={effectivePage} selectedFinding={selected} selectedSourceBox={selectedSourceBox} onPage={index => {
           setPageIndex(index); setSelected(null); setSelectedSourceBox(null);

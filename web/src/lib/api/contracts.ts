@@ -26,6 +26,7 @@ export type SourceEvidence = {
   admitted_model_calls: 1 | 2;
   retry_outcome: "not_needed_or_unsupported" | "budget_exhausted" | "completed" | "failed";
 };
+export type ReceiptTotals = { subtotal_fils: number; vat_fils: number; total_fils: number; rate_bps: number; sum_matches: boolean };
 export type Finding = { id: string; rule_id: string; severity: "HIGH" | "MEDIUM"; status: "OPEN" | "ACCEPTED"; field_key: string | null; message: string; boxes: FieldBox[]; evidence?: { label: string; value: string }[]; source_ref?: string; ruleset_version?: string };
 export type InvestigationToolName = "supplier_lookup" | "similar_invoices" | "rule_source_lookup" | "vat_calculator" | "unknown";
 export type InvestigationToolOutcome = "found" | "not_found" | "unavailable" | "rejected" | "timeout" | "failed" | "interrupted";
@@ -42,7 +43,7 @@ export type InvoiceInvestigation = {
   guard_version: string | null;
   tool_calls: InvestigationToolCall[];
 };
-export type InvoiceDetail = { id: string; batch_id?: string; invoice_number?: string | null; pages?: InvoicePage[]; status: InvoiceStatus; extraction: Record<string, unknown> | null; findings: Finding[]; investigations: InvoiceInvestigation[]; source_evidence?: SourceEvidence | null; saqr: { mood: "calm" | "thinking" | "suspicious" | "alarmed"; line: string; line_verified: true; finding_id?: string | null } | null };
+export type InvoiceDetail = { id: string; batch_id?: string; invoice_number?: string | null; pages?: InvoicePage[]; status: InvoiceStatus; receipt_totals?: ReceiptTotals | null; extraction: Record<string, unknown> | null; findings: Finding[]; investigations: InvoiceInvestigation[]; source_evidence?: SourceEvidence | null; saqr: { mood: "calm" | "thinking" | "suspicious" | "alarmed"; line: string; line_verified: true; finding_id?: string | null } | null };
 export type UploadReceipt = { batch_id: string; accepted: number; invoices: { id: string; status: InvoiceStatus }[] };
 // Provisional server-owned follow-up presentation; agree live shape with backend owner.
 export type SupplierFollowUp = { supplier_name: string; invoice_ids: string[]; severity: "HIGH" | "MEDIUM"; issues: string[] };
