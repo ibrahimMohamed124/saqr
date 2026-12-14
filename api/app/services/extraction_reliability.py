@@ -20,6 +20,7 @@ from app.services.field_alignment import (
     _normalize,
     observe_fields,
     observe_line_table,
+    observe_receipt_line_table,
 )
 from app.services.vision_ocr import read_invoice
 
@@ -67,38 +68,142 @@ class ReliabilityAssessment:
     receipt_totals: ReceiptTotalsRead | None = None
 
 
+_RECEIPT_HEADER = ("vat", "rate", "w/o", "vat", "vat", "val", "with", "vat")
+_INVOICE_NUMBER_WARNINGS = frozenset({
+    "invoice number missing",
+    "invoice number not found",
+    "invoice number not detected",
+    "no invoice number",
+    "no invoice number found",
+    "bill number missing",
+    "bill number not found",
+    "bill missing",
+})
+
+
 def _receipt_totals(
     candidate: InvoiceExtraction, pages: tuple[OCRPage, ...], min_confidence: float,
 ) -> ReceiptTotalsRead | None:
     if len(pages) != 1 or pages[0].receipt is None or candidate.currency != "AED":
         return None
-    block = pages[0].receipt
-    if len(block.values) != 4 or len(block.total) != 4:
+    page = pages[0]
+    block = page.receipt
+    if len(block.header) != 8 or len(block.values) != 4 or len(block.total) != 4:
         return None
-    explicit_total = _normalize(" ".join(word.text for word in block.total)).casefold()
-    if not explicit_total.startswith("total in aed "):
-        return None
-    if min(word.confidence for word in (*block.values, *block.total)) < min_confidence:
-        return None
-    subtotal = _money(block.values[1].text)
-    vat = _money(block.values[2].text)
-    total = _money(block.values[3].text)
+
+    header = tuple(
+        _normalize(word.text).casefold().replace("val.", "val")
+        for word in block.header
+    )
+    total_tokens = tuple(_normalize(word.text).casefold() for word in block.total)
+    all_words = (*block.header, *block.values, *block.total)
     if (
-        subtotal is None or vat is None or total is None
-        or candidate.subtotal_fils != subtotal
-        or candidate.total_vat_fils != vat
-        or candidate.grand_total_fils != total
-        or min(subtotal, vat, total) < 0
+        header != _RECEIPT_HEADER
+        or total_tokens[:3] != ("total", "in", "aed")
+        or any(
+            min(word.left, word.top) < 0
+            or min(word.width, word.height) <= 0
+            or word.left + word.width > page.width_px
+            or word.top + word.height > page.height_px
+            or not math.isfinite(word.confidence)
+            or not 0 <= word.confidence <= 100
+            for word in all_words
+        )
+        or min(word.confidence for word in all_words) < min_confidence
     ):
         return None
+
+    subtotal = _money(block.values[1].text)
+    vat = _money(block.values[2].text)
+    printed_total = _money(block.values[3].text)
+    anchored_total = _money(block.total[3].text)
+    if (
+        subtotal is None or vat is None or printed_total is None
+        or anchored_total is None
+        or candidate.subtotal_fils != subtotal
+        or candidate.total_vat_fils != vat
+        or candidate.grand_total_fils != printed_total
+        or anchored_total != printed_total
+        or min(subtotal, vat, printed_total) < 0
+    ):
+        return None
+
     rate_token = _normalize(block.values[0].text).removesuffix("%")
     try:
-        rate_bps = int(Decimal(rate_token) * 100)
-    except (InvalidOperation, ValueError):
+        rate = Decimal(rate_token)
+    except InvalidOperation:
         return None
-    if not 0 <= rate_bps <= 10000:
+    rate_bps_decimal = rate * 100
+    if (
+        not rate.is_finite() or rate < 0 or rate > 100
+        or rate_bps_decimal != rate_bps_decimal.to_integral_value()
+        or int(rate_bps_decimal) != block.rate_bps
+    ):
         return None
-    return ReceiptTotalsRead.compare(subtotal, vat, total, rate_bps)
+    return ReceiptTotalsRead.compare(subtotal, vat, printed_total, block.rate_bps)
+
+
+def _receipt_field_observations(
+    fields: tuple[FieldObservation, ...],
+    pages: tuple[OCRPage, ...],
+) -> tuple[FieldObservation, ...]:
+    """Use the independently matched receipt summary for only its three amount fields."""
+    if len(pages) != 1 or pages[0].receipt is None:
+        return fields
+    page = pages[0]
+    block = page.receipt
+    confidence_floor = min(
+        word.confidence for word in (*block.header, *block.values, *block.total)
+    )
+    evidence = {
+        "subtotal_fils": (block.values[1], min(
+            confidence_floor, block.values[1].confidence,
+        )),
+        "total_vat_fils": (block.values[2], min(
+            confidence_floor, block.values[2].confidence,
+        )),
+        "grand_total_fils": (block.total[3], min(
+            confidence_floor, block.total[3].confidence,
+        )),
+    }
+    replacements: dict[str, FieldObservation] = {}
+    for key, (word, confidence) in evidence.items():
+        replacements[key] = FieldObservation(
+            field_key=key,
+            status="corroborated",
+            box=FieldBox(
+                key,
+                page.index,
+                word.left / page.width_px,
+                word.top / page.height_px,
+                word.width / page.width_px,
+                word.height / page.height_px,
+                confidence / 100,
+            ),
+            explicit_aed=True,
+            confidence_pct=confidence,
+        )
+    return tuple(replacements.get(item.field_key, item) for item in fields)
+
+
+def _has_unresolved_extraction_warnings(
+    candidate: InvoiceExtraction,
+    fields: tuple[FieldObservation, ...],
+) -> bool:
+    invoice_number = next(
+        (item for item in fields if item.field_key == "invoice_number"), None,
+    )
+    may_ignore_missing_number = (
+        invoice_number is not None and invoice_number.status == "corroborated"
+    )
+    for warning in candidate.extraction_warnings:
+        normalized = _normalize(warning).casefold().strip(" .!,:;")
+        if not (
+            may_ignore_missing_number
+            and normalized in _INVOICE_NUMBER_WARNINGS
+        ):
+            return True
+    return False
 
 
 def assess_reliability(
@@ -107,9 +212,21 @@ def assess_reliability(
     *,
     min_confidence: float,
 ) -> ReliabilityAssessment:
+    receipt_totals = _receipt_totals(candidate, pages, min_confidence)
     fields = observe_fields(candidate, pages, min_confidence=min_confidence)
+    if receipt_totals is not None:
+        fields = _receipt_field_observations(fields, pages)
+        table = observe_receipt_line_table(
+            candidate,
+            pages,
+            min_confidence=min_confidence,
+            rate_bps=receipt_totals.rate_bps,
+            subtotal_fils=receipt_totals.subtotal_fils,
+        )
+    else:
+        table = observe_line_table(candidate, pages, min_confidence=min_confidence)
+
     by_key = {item.field_key: item for item in fields}
-    table = observe_line_table(candidate, pages, min_confidence=min_confidence)
     issues: list[ReliabilityIssue] = []
     retry_fields: set[str] = set()
     correctable = False
@@ -118,7 +235,7 @@ def assess_reliability(
         issues.append(ReliabilityIssue(key, reason))
         retry_fields.add(key)
 
-    if not pages or not any(page.words for page in pages):
+    if not pages or not any(page.words or page.receipt is not None for page in pages):
         issue("line_items", "independent_ocr_unavailable")
     if candidate.currency != "AED":
         issue("currency", "unsupported_or_unknown_currency")
@@ -134,15 +251,16 @@ def assess_reliability(
             elif observed.status != "corroborated":
                 issue(key, observed.status)
                 correctable |= observed.can_reread
-        if not by_key["grand_total_fils"].explicit_aed:
+        if receipt_totals is None and not by_key["grand_total_fils"].explicit_aed:
             issue("currency", "explicit_aed_not_corroborated")
     if table.status != "corroborated":
         issue("line_items", table.status)
         correctable |= table.can_reread
-    if candidate.extraction_warnings:
+    if _has_unresolved_extraction_warnings(candidate, fields):
         issue("extraction_warnings", "unresolved_model_warning")
 
-    # A matched amount is not a business finding. No confirmed-absence semantics.
+    # A matched amount is not a business finding. Printed arithmetic discrepancies
+    # remain intact for R2; receipt summary evidence does not establish invoice READY.
     return ReliabilityAssessment(
         r2_ready=not issues,
         fields=fields,
@@ -151,9 +269,8 @@ def assess_reliability(
         issues=tuple(issues),
         retry_fields=tuple(sorted(retry_fields)),
         can_reread=bool(pages) and candidate.currency == "AED" and correctable,
-        receipt_totals=_receipt_totals(candidate, pages, min_confidence),
+        receipt_totals=receipt_totals,
     )
-
 
 @dataclass(frozen=True, slots=True)
 class ReliableExtractionResult:
