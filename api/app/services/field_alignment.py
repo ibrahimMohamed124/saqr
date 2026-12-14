@@ -544,8 +544,10 @@ def observe_receipt_line_table(
     if low_confidence:
         return TableObservation("low_confidence")
     if len(observed) != len(candidate.line_items):
-        status = "conflict" if observed else "unsupported"
-        return TableObservation(status, can_reread=bool(observed))
+        return TableObservation(
+            "conflict" if observed else "unsupported",
+            can_reread=bool(observed),
+        )
 
     expected_rate = Decimal(rate_bps) / Decimal(100)
     for source, item in zip(observed, candidate.line_items, strict=True):
