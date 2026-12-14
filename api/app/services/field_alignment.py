@@ -82,7 +82,7 @@ _VAT_ALIASES = (
 _GRAND_ALIASES = (
     "grand total", "total including vat", "total incl vat", "total incl. vat",
     "total inclusive of vat", "total amount including vat", "total with vat",
-    "with vat", "total in aed", "الإجمالي شامل الضريبة",
+    "with vat", "total in", "total in aed", "الإجمالي شامل الضريبة",
 )
 # VAT roles must be exact; an arbitrary numeric row or a generic 'Total' is not enough.
 _CURRENCY_SUFFIX = re.compile(r"\s*\((aed|د\.إ\.?)\)$", re.IGNORECASE)
