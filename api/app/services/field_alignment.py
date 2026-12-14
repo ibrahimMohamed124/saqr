@@ -502,14 +502,14 @@ def observe_receipt_line_table(
     if len(pages) != 1 or pages[0].receipt is None or not candidate.line_items:
         return TableObservation("unsupported")
 
-    groups: dict[tuple[int, int], list[list[OCRWord]]] = defaultdict(list)
+    groups: dict[int, list[list[OCRWord]]] = defaultdict(list)
     for row in _lines(pages[0]):
-        groups[(row[0].block, row[0].paragraph)].append(row)
+        groups[row[0].block].append(row)
 
     observed: list[tuple[str, Decimal, int, int, float]] = []
     low_confidence = False
     for rows in groups.values():
-        ordered = sorted(rows, key=lambda row: row[0].line)
+        ordered = sorted(rows, key=lambda row: min(word.top for word in row))
         for index, row in enumerate(ordered):
             tokens = [_normalize(word.text) for word in row]
             if len(tokens) < 2 or tokens[1].casefold() not in {"x", "×"}:
@@ -517,8 +517,6 @@ def observe_receipt_line_table(
             if len(tokens) != 4 or index == 0:
                 return TableObservation("unsupported")
             description_row = ordered[index - 1]
-            if row[0].line != description_row[0].line + 1:
-                return TableObservation("unsupported")
             description = _normalize(_text(description_row)).casefold()
             quantity = _decimal_value(tokens[0])
             unit_price = _money(tokens[2])
