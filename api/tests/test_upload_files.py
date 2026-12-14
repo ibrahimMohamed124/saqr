@@ -61,6 +61,37 @@ def test_detect_mime_uses_signatures_not_names() -> None:
     assert error.value.status_code == 415
 
 
+def test_jpeg_metadata_with_pdf_marker_remains_a_jpeg(tmp_path: Path) -> None:
+    storage = PrivateFileStorage(tmp_path)
+    jpeg = image_bytes(image_format="JPEG")
+    comment = b"Camera metadata contains %PDF-1.7 but this remains a JPEG."
+    # JPEG COM segments include their two-byte length, then arbitrary comment bytes.
+    metadata_segment = b"\\xff\\xfe" + (len(comment) + 2).to_bytes(2, "big") + comment
+    data = jpeg[:2] + metadata_segment + jpeg[2:]
+
+    assert b"%PDF-" in data[:1024]
+    with Image.open(BytesIO(data)) as decoded:
+        assert decoded.format == "JPEG"
+    assert detect_mime(data[:1024]) == "image/jpeg"
+
+    prepared = run(
+        prepare_invoice_upload(
+            upload(data, "metadata.jpg", "image/jpeg"),
+            storage,
+            max_bytes=1024 * 1024,
+            max_pages=30,
+        )
+    )
+    try:
+        assert prepared.mime_type == "image/jpeg"
+        assert len(prepared.pages) == 1
+        with Image.open(prepared.pages[0].staged_path) as canonical:
+            assert canonical.format == "PNG"
+    finally:
+        for page in prepared.pages:
+            storage.remove_stage(page.staged_path)
+
+
 def test_prepare_image_creates_one_canonical_png_page(tmp_path: Path) -> None:
     storage = PrivateFileStorage(tmp_path)
     prepared = run(
