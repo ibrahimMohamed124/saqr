@@ -188,9 +188,9 @@ def test_tesseract_ocr_enhances_small_images_and_restores_canonical_coordinates(
         with Image.open(BytesIO(data)) as enhanced:
             assert enhanced.mode == "L"
             assert enhanced.size == (3000, 2400)
-        tsv = HEADER + "\\t".join((
+        tsv = HEADER + "\t".join((
             "5", "1", "1", "1", "1", "1", "60", "120", "30", "24", "96", "Bill",
-        )) + "\\n"
+        )) + "\n"
         return 0, tsv.encode("utf-8"), b""
 
     small = BytesIO()
