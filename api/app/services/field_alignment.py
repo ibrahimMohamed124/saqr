@@ -554,11 +554,8 @@ def observe_receipt_line_table(
             or quantity != Decimal(str(item.quantity))
             or unit_price != item.unit_price_fils
             or taxable != item.taxable_amount_fils
-            or item.vat_amount_fils is not None
-            or (
-                item.vat_rate is not None
-                and Decimal(str(item.vat_rate)) != expected_rate
-            )
+            or item.vat_rate is None
+            or Decimal(str(item.vat_rate)) != expected_rate
         ):
             return TableObservation("conflict", can_reread=True)
 
