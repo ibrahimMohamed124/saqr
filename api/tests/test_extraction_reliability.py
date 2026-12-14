@@ -221,7 +221,27 @@ def test_receipt_summary_does_not_bypass_missing_item_evidence() -> None:
     result = assess_reliability(value, (receipt_page(),), min_confidence=80)
 
     assert result.receipt_totals is not None
-    assert result.table.status == "conflict"
+    assert result.table.status == "unsupported"
+    assert not result.r2_ready
+
+
+def test_receipt_summary_does_not_corroborate_a_different_llm_total() -> None:
+    result = assess_reliability(
+        receipt_candidate(), (receipt_page(total="134.00"),), min_confidence=80,
+    )
+
+    assert result.receipt_totals is None
+    assert not result.r2_ready
+
+
+def test_receipt_summary_below_confidence_threshold_is_not_admitted() -> None:
+    page = receipt_page()
+    assert page.receipt is not None
+    low_header = tuple(replace(word, confidence=79) for word in page.receipt.header)
+    low_page = replace(page, receipt=replace(page.receipt, header=low_header))
+    result = assess_reliability(receipt_candidate(), (low_page,), min_confidence=80)
+
+    assert result.receipt_totals is None
     assert not result.r2_ready
 
 @pytest.mark.parametrize("label", ["VAT total:", "VAT amount:"])
