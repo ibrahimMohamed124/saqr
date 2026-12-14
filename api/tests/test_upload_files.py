@@ -66,7 +66,7 @@ def test_jpeg_metadata_with_pdf_marker_remains_a_jpeg(tmp_path: Path) -> None:
     jpeg = image_bytes(image_format="JPEG")
     comment = b"Camera metadata contains %PDF-1.7 but this remains a JPEG."
     # JPEG COM segments include their two-byte length, then arbitrary comment bytes.
-    metadata_segment = b"\\xff\\xfe" + (len(comment) + 2).to_bytes(2, "big") + comment
+    metadata_segment = b"\xff\xfe" + (len(comment) + 2).to_bytes(2, "big") + comment
     data = jpeg[:2] + metadata_segment + jpeg[2:]
 
     assert b"%PDF-" in data[:1024]
