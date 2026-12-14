@@ -93,7 +93,7 @@ def _money_label(value: str) -> tuple[str, bool]:
     match = _CURRENCY_SUFFIX.search(label)
     if match:
         return label[:match.start()].strip(), True
-    if re.search(r"\\s+(?:aed|د\\.إ\\.?)$", label, re.IGNORECASE):
+    if re.search(r"\s+(?:aed|د\.إ\.?)$", label, re.IGNORECASE):
         return label, True
     return label, False
 
