@@ -1,6 +1,6 @@
-from __future__ import annotations
-
 """Local Tesseract word coordinates in the canonical image space."""
+
+from __future__ import annotations
 
 import asyncio
 import math
