@@ -1,11 +1,16 @@
-import { MAX_BATCH_INVOICES, type SaqrApi, type UploadReceipt } from "./api/contracts";
+import {
+  MAX_BATCH_INVOICES,
+  MAX_UPLOAD_FILE_BYTES,
+  MAX_UPLOAD_REQUEST_FILE_BYTES,
+  type SaqrApi,
+  type UploadReceipt,
+} from "./api/contracts";
+export { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_REQUEST_FILE_BYTES } from "./api/contracts";
 import { ApiError } from "./api/http";
 
 export const MAX_IMAGE_EDGE = 2400;
-export const MAX_UPLOAD_FILE_BYTES = 20 * 1024 * 1024;
-// Keep the sum of file bytes below the server's single-file body budget; multipart framing
-// is covered by the API's separately bounded per-part overhead allowance.
-export const MAX_UPLOAD_REQUEST_FILE_BYTES = MAX_UPLOAD_FILE_BYTES;
+// Keep the sum of file bytes below the server's fixed per-request file-byte budget;
+// bounded multipart framing overhead is accounted for separately by the API.
 const RASTER_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
 type UploadApi = Pick<SaqrApi, "getBatch" | "upload">;
 export type UploadPhase = "preparing" | "uploading";
@@ -103,7 +108,7 @@ function splitUploadRequests(files: readonly File[]): File[][] {
   let currentBytes = 0;
   for (const file of files) {
     if (file.size > MAX_UPLOAD_FILE_BYTES) {
-      throw new UploadFailure("safe", "Each file must be 20 MiB or smaller.");
+      throw new UploadFailure("safe", `Each file must be ${MAX_UPLOAD_FILE_BYTES / (1024 * 1024)} MiB or smaller.`);
     }
     if (current.length && currentBytes + file.size > MAX_UPLOAD_REQUEST_FILE_BYTES) {
       groups.push(current);
@@ -139,7 +144,7 @@ export async function submitUpload(
   try {
     signal?.throwIfAborted();
     if (!files.length || files.length > MAX_BATCH_INVOICES) {
-      throw new UploadFailure("safe", "Choose between 1 and 20 invoice files.");
+      throw new UploadFailure("safe", `Choose between 1 and ${MAX_BATCH_INVOICES} invoice files.`);
     }
     onPhase("preparing");
     const prepared: File[] = [];
@@ -157,7 +162,7 @@ export async function submitUpload(
       throw new UploadFailure("safe", "Couldn’t verify the batch. Try again.");
     }
     if (batch.progress.total + prepared.length > MAX_BATCH_INVOICES) {
-      throw new UploadFailure("safe", "You can add up to 20 invoices per batch.");
+      throw new UploadFailure("safe", `You can add up to ${MAX_BATCH_INVOICES} invoices per batch.`);
     }
 
     onPhase("uploading");
