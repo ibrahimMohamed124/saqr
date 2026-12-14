@@ -517,6 +517,8 @@ def observe_receipt_line_table(
             if len(tokens) != 4 or index == 0:
                 return TableObservation("unsupported")
             description_row = ordered[index - 1]
+            if row[0].line != description_row[0].line + 1:
+                return TableObservation("unsupported")
             description = _normalize(_text(description_row)).casefold()
             quantity = _decimal_value(tokens[0])
             unit_price = _money(tokens[2])
