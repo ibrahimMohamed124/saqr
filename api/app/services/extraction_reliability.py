@@ -80,14 +80,15 @@ def _receipt_totals(
         return None
     if min(word.confidence for word in (*block.values, *block.total)) < min_confidence:
         return None
-    values = tuple(_money(word.text) for word in block.values[1:])
-    subtotal, vat, total = values
+    subtotal = _money(block.values[1].text)
+    vat = _money(block.values[2].text)
+    total = _money(block.values[3].text)
     if (
-        any(value is None for value in values)
+        subtotal is None or vat is None or total is None
         or candidate.subtotal_fils != subtotal
         or candidate.total_vat_fils != vat
         or candidate.grand_total_fils != total
-        or min(value for value in values if value is not None) < 0
+        or min(subtotal, vat, total) < 0
     ):
         return None
     rate_token = _normalize(block.values[0].text).removesuffix("%")
