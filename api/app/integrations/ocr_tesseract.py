@@ -1,10 +1,15 @@
 """Local Tesseract word coordinates in the canonical image space."""
 
+from __future__ import annotations
+
 import asyncio
 import math
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from io import BytesIO
 from typing import Literal, Protocol
+
+from PIL import Image, ImageOps
 
 from app.integrations.llm_provider import VisionPage
 
@@ -13,6 +18,55 @@ _HEADER = (
     "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\t"
     "left\ttop\twidth\theight\tconf\ttext"
 )
+
+_MAX_OCR_EDGE = 3600
+_MAX_OCR_UPSCALE = 3.0
+
+
+def _prepare_ocr_image(page: VisionPage) -> tuple[VisionPage, float, float]:
+    """Enhance OCR pixels without changing the canonical image or its coordinate frame."""
+    try:
+        with Image.open(BytesIO(page.content)) as source:
+            source.load()
+            oriented = ImageOps.exif_transpose(source)
+            if "A" in oriented.getbands():
+                rgba = oriented.convert("RGBA")
+                background = Image.new("RGBA", rgba.size, "white")
+                image = ImageOps.grayscale(Image.alpha_composite(background, rgba))
+            else:
+                image = ImageOps.grayscale(oriented)
+        width, height = image.size
+        scale = min(_MAX_OCR_UPSCALE, max(1.0, _MAX_OCR_EDGE / max(width, height)))
+        target = (max(1, round(width * scale)), max(1, round(height * scale)))
+        if target != image.size:
+            image = image.resize(target, Image.Resampling.LANCZOS)
+        image = ImageOps.autocontrast(image, cutoff=0.5)
+        output = BytesIO()
+        image.save(output, format="PNG")
+    except (OSError, ValueError):
+        raise OCRError("OCR_INVALID_OUTPUT") from None
+
+    prepared = VisionPage(page.index, "image/png", output.getvalue(), *image.size)
+    return prepared, image.width / width, image.height / height
+
+
+def _restore_source_coordinates(
+    original: VisionPage, parsed: OCRPage, scale_x: float, scale_y: float,
+) -> OCRPage:
+    words: list[OCRWord] = []
+    for word in parsed.words:
+        left = max(0, min(original.width_px - 1, math.floor(word.left / scale_x)))
+        top = max(0, min(original.height_px - 1, math.floor(word.top / scale_y)))
+        right = max(left + 1, min(
+            original.width_px, math.ceil((word.left + word.width) / scale_x),
+        ))
+        bottom = max(top + 1, min(
+            original.height_px, math.ceil((word.top + word.height) / scale_y),
+        ))
+        words.append(replace(
+            word, left=left, top=top, width=right - left, height=bottom - top,
+        ))
+    return OCRPage(original.index, original.width_px, original.height_px, tuple(words))
 
 
 class OCRError(Exception):
@@ -142,7 +196,10 @@ class TesseractOCR:
         ]
         try:
             async with asyncio.timeout(timeout_seconds):
-                returncode, output, diagnostics = await _run_tesseract(args, page.content)
+                prepared, scale_x, scale_y = await asyncio.to_thread(
+                    _prepare_ocr_image, page,
+                )
+                returncode, output, diagnostics = await _run_tesseract(args, prepared.content)
         except TimeoutError:
             raise OCRError("OCR_TIMEOUT") from None
         except OSError:
@@ -154,6 +211,7 @@ class TesseractOCR:
         ):
             raise OCRError("OCR_UNAVAILABLE")
         try:
-            return parse_tsv(page, output.decode("utf-8"))
+            parsed = parse_tsv(prepared, output.decode("utf-8"))
+            return _restore_source_coordinates(page, parsed, scale_x, scale_y)
         except UnicodeDecodeError:
             raise OCRError("OCR_INVALID_OUTPUT") from None

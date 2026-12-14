@@ -70,18 +70,19 @@ class _Target:
 
 _SUBTOTAL_ALIASES = (
     "subtotal", "sub total", "total before vat", "total excluding vat",
-    "total excl vat", "total excl. vat", "total without vat", "taxable amount",
-    "total taxable amount", "المجموع الفرعي", "الإجمالي قبل الضريبة",
+    "total excl vat", "total excl. vat", "total without vat", "w/o vat",
+    "without vat", "taxable amount", "total taxable amount",
+    "المجموع الفرعي", "الإجمالي قبل الضريبة",
 )
 _VAT_ALIASES = (
     "vat total", "total vat", "vat amount", "total vat amount",
-    "value added tax", "vat", "vat 5%", "vat (5%)", "vat @ 5%",
-    "إجمالي الضريبة", "ضريبة القيمة المضافة",
+    "value added tax", "vat", "vat val", "vat val.", "vat 5%", "vat (5%)",
+    "vat @ 5%", "إجمالي الضريبة", "ضريبة القيمة المضافة",
 )
 _GRAND_ALIASES = (
     "grand total", "total including vat", "total incl vat", "total incl. vat",
     "total inclusive of vat", "total amount including vat", "total with vat",
-    "الإجمالي شامل الضريبة",
+    "with vat", "total in", "total in aed", "الإجمالي شامل الضريبة",
 )
 # VAT roles must be exact; an arbitrary numeric row or a generic 'Total' is not enough.
 _CURRENCY_SUFFIX = re.compile(r"\s*\((aed|د\.إ\.?)\)$", re.IGNORECASE)
@@ -90,7 +91,12 @@ _CURRENCY_SUFFIX = re.compile(r"\s*\((aed|د\.إ\.?)\)$", re.IGNORECASE)
 def _money_label(value: str) -> tuple[str, bool]:
     label = _label(value)
     match = _CURRENCY_SUFFIX.search(label)
-    return (label[:match.start()].strip(), True) if match else (label, False)
+    if match:
+        return label[:match.start()].strip(), True
+    match = re.search(r"\s+(?:aed|د\.إ\.?)$", label, re.IGNORECASE)
+    if match:
+        return label[:match.start()].strip(), True
+    return label, False
 
 
 def _targets(candidate: InvoiceExtraction) -> list[_Target]:
@@ -102,7 +108,8 @@ def _targets(candidate: InvoiceExtraction) -> list[_Target]:
         result.append(_Target(key, value, labels, kind))
 
     add("invoice_number", candidate.invoice_number,
-        ("invoice no", "invoice number", "رقم الفاتورة"))
+        ("invoice no", "invoice number", "bill #", "bill no", "bill no.",
+         "bill number", "رقم الفاتورة"))
     add("invoice_date", candidate.invoice_date,
         ("invoice date", "تاريخ الفاتورة"), "date")
     add("supplier.name", candidate.supplier.name,
@@ -479,4 +486,85 @@ def observe_line_table(
             or printed_vat != item.vat_amount_fils
         ):
             return TableObservation("conflict", can_reread=True)
+
+    return TableObservation("corroborated")
+
+
+def observe_receipt_line_table(
+    candidate: InvoiceExtraction,
+    pages: tuple[OCRPage, ...],
+    *,
+    min_confidence: float,
+    rate_bps: int,
+    subtotal_fils: int,
+) -> TableObservation:
+    """Verify a headerless thermal receipt's two-line item rows against OCR."""
+    if len(pages) != 1 or pages[0].receipt is None or not candidate.line_items:
+        return TableObservation("unsupported")
+
+    groups: dict[int, list[list[OCRWord]]] = defaultdict(list)
+    for row in _lines(pages[0]):
+        groups[row[0].block].append(row)
+
+    observed: list[tuple[str, Decimal, int, int, float]] = []
+    low_confidence = False
+    for rows in groups.values():
+        ordered = sorted(rows, key=lambda row: min(word.top for word in row))
+        for index, row in enumerate(ordered):
+            tokens = [_normalize(word.text) for word in row]
+            if len(tokens) < 2 or tokens[1].casefold() not in {"x", "×"}:
+                continue
+            if len(tokens) != 4 or index == 0:
+                return TableObservation("unsupported")
+            description_row = ordered[index - 1]
+            description = _normalize(_text(description_row)).casefold()
+            quantity = _decimal_value(tokens[0])
+            unit_price = _money(tokens[2])
+            taxable = _money(tokens[3])
+            confidence = min(word.confidence for word in [*description_row, *row])
+            if confidence < min_confidence:
+                low_confidence = True
+                continue
+            if (
+                not description or not _left_to_right(description_row)
+                or not _left_to_right(row)
+                or quantity is None or unit_price is None or taxable is None
+                or min(unit_price, taxable) < 0 or quantity < 0
+            ):
+                return TableObservation("unsupported")
+            description_bottom = max(word.top + word.height for word in description_row)
+            values_top = min(word.top for word in row)
+            max_height = max(word.height for word in [*description_row, *row])
+            if values_top < description_bottom or values_top - description_bottom > 4 * max_height:
+                return TableObservation("unsupported")
+            observed.append((description, quantity, unit_price, taxable, confidence))
+
+    if low_confidence:
+        return TableObservation("low_confidence")
+    if len(observed) != len(candidate.line_items):
+        return TableObservation(
+            "conflict" if observed else "unsupported",
+            can_reread=bool(observed),
+        )
+
+    expected_rate = Decimal(rate_bps) / Decimal(100)
+    for source, item in zip(observed, candidate.line_items, strict=True):
+        description, quantity, unit_price, taxable, _confidence = source
+        if (
+            not item.description
+            or description != _normalize(item.description).casefold()
+            or item.quantity is None
+            or quantity != Decimal(str(item.quantity))
+            or unit_price != item.unit_price_fils
+            or taxable != item.taxable_amount_fils
+            or item.vat_rate is None
+            or Decimal(str(item.vat_rate)) != expected_rate
+        ):
+            return TableObservation("conflict", can_reread=True)
+
+    item_totals = [item.taxable_amount_fils for item in candidate.line_items]
+    if any(value is None or value < 0 for value in item_totals):
+        return TableObservation("conflict")
+    if sum(value for value in item_totals if value is not None) != subtotal_fils:
+        return TableObservation("conflict")
     return TableObservation("corroborated")
