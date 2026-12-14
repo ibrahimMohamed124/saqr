@@ -181,7 +181,6 @@ def test_low_confidence_and_ambiguous_fields_keep_no_geometry() -> None:
 def test_tesseract_ocr_enhances_small_images_and_restores_canonical_coordinates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    page = image_page()
 
     async def fake_tesseract(
         args: list[str], data: bytes,
