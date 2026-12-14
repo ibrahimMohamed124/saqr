@@ -5,8 +5,9 @@ import {
   type SaqrApi,
   type UploadReceipt,
 } from "./api/contracts";
-export { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_REQUEST_FILE_BYTES } from "./api/contracts";
 import { ApiError } from "./api/http";
+
+export { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_REQUEST_FILE_BYTES } from "./api/contracts";
 
 export const MAX_IMAGE_EDGE = 2400;
 // Keep the sum of file bytes below the server's fixed per-request file-byte budget;
