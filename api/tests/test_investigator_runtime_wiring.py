@@ -8,7 +8,7 @@ import pytest
 
 from app.core.config import Settings
 from app.integrations.llm_provider import LLMError, LLMReply, LLMRequest, TokenUsage
-from app.schemas.agent import FindingScope
+from app.schemas.agent import FindingContext, FindingScope
 from app.services import processing
 from app.services.investigator_context import build_context
 from app.services.investigator_runtime import (
@@ -165,9 +165,12 @@ def test_malformed_provider_output_never_verifies() -> None:
 
 def test_timeout_retries_are_bounded_and_fall_back() -> None:
     transport = FakeTransport(LLMError("PROVIDER_TIMEOUT"), LLMError("PROVIDER_TIMEOUT"))
-    _ctx, checked = asyncio.run(runtime(transport, investigator_max_retries=1).run_checked(
-        scope=scope(), attempt_id=uuid4()))
+    _ctx, checked = asyncio.run(runtime(
+        transport, investigator_max_retries=1, investigator_max_input_tokens=64000,
+    ).run_checked(scope=scope(), attempt_id=uuid4()))
     assert transport.calls == 2 and not checked.recommendation.verified
+    assert checked.snapshot.model_calls == 2
+    assert [request.is_retry for request in transport.requests] == [False, True]
 
 
 def test_invalid_output_is_not_retried() -> None:
@@ -247,3 +250,74 @@ def test_default_runtime_uses_scoped_persisted_vat_calculation() -> None:
     assert checked.recommendation.fact_ids == ("f1:stated_vat", "f1:expected_vat")
     assert "client_id" not in second_context
     assert "invoice_id" not in second_context
+
+
+def test_transient_retry_can_verify_without_resetting_trace() -> None:
+    transport = FakeTransport(LLMError("PROVIDER_UNAVAILABLE"), GOOD)
+    _, checked = asyncio.run(runtime(
+        transport, investigator_max_input_tokens=64000,
+    ).run_checked(scope=scope(), attempt_id=uuid4()))
+    assert checked.recommendation.verified
+    assert checked.snapshot.model_calls == 2
+    assert [request.is_retry for request in transport.requests] == [False, True]
+    assert len({request.correlation_id for request in transport.requests}) == 2
+
+
+def test_retry_cannot_reset_model_cap() -> None:
+    transport = FakeTransport(LLMError("PROVIDER_TIMEOUT"), GOOD)
+    _, checked = asyncio.run(runtime(
+        transport, investigator_max_model_calls=1,
+    ).run_checked(scope=scope(), attempt_id=uuid4()))
+    assert not checked.recommendation.verified
+    assert transport.calls == 1
+
+
+def test_refusal_is_not_transient() -> None:
+    transport = FakeTransport(LLMError("PROVIDER_REFUSED"), GOOD)
+    _, checked = asyncio.run(runtime(transport).run_checked(scope=scope(), attempt_id=uuid4()))
+    assert not checked.recommendation.verified
+    assert transport.calls == 1
+
+
+def test_retry_preserves_previous_tool_trace() -> None:
+    transport = FakeTransport(VAT_TOOL, LLMError("PROVIDER_TIMEOUT"), VAT_RECOMMENDATION)
+    rt = ConfiguredInvestigatorRuntime(
+        settings(investigator_max_input_tokens=64000), "openai_compatible", transport,
+    )
+    context = build_context(
+        vat_scope(),
+        {"mismatch_field": "totals.total_vat_fils", "extracted_fils": 700,
+         "recomputed_fils": 750},
+        "totals.total_vat_fils",
+    )
+    rt._load = lambda _scope, _attempt: context  # type: ignore[method-assign]
+    _, checked = asyncio.run(rt.run_checked(scope=vat_scope(), attempt_id=uuid4()))
+    assert checked.recommendation.verified
+    assert checked.snapshot.model_calls == 3
+    assert checked.snapshot.tool_calls == 1
+    assert [request.is_retry for request in transport.requests] == [False, False, True]
+    assert transport.requests[1].text_context == transport.requests[2].text_context
+
+
+def test_retry_cannot_reset_input_reservation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "app.services.investigator_runtime.estimate_input_tokens", lambda _request: 100,
+    )
+    transport = FakeTransport(LLMError("PROVIDER_UNAVAILABLE"), GOOD)
+    _, checked = asyncio.run(runtime(
+        transport, investigator_max_input_tokens=150,
+    ).run_checked(scope=scope(), attempt_id=uuid4()))
+    assert not checked.recommendation.verified
+    assert transport.calls == 1
+    assert checked.snapshot.events[-1].outcome == "budget_exhausted"
+
+
+def test_context_without_facts_skips_model_call() -> None:
+    transport = FakeTransport(GOOD)
+    rt = runtime(transport)
+    rt._load = lambda s, _a: FindingContext(scope=s, facts=())  # type: ignore[method-assign]
+    _, checked = asyncio.run(rt.run_checked(scope=scope(), attempt_id=uuid4()))
+    assert transport.calls == 0
+    assert not checked.recommendation.verified
+    assert checked.snapshot.model_calls == 0
+    assert checked.snapshot.events[-1].outcome == "manual_review"

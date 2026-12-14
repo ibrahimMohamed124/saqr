@@ -1,3 +1,5 @@
+import pytest
+
 from app.schemas.agent import FindingScope
 from app.services.investigator_context import build_context, rule_fact_values
 
@@ -22,15 +24,23 @@ def test_r2_other_mismatch_fields_yield_no_vat_facts() -> None:
 
 
 def test_r1_trn_gap_is_uncertain_not_missing() -> None:
-    evidence = {"field_key": "supplier.trn", "source_document_absence_confirmed": False}
+    evidence = {"field_key": "supplier.trn", "field_state": "extraction_gap",
+                "source_document_absence_confirmed": False}
     assert rule_fact_values("R1_REQUIRED_DETAILS", "supplier.trn", evidence) == {
         "supplier_trn_status": "uncertain"}
 
 
-def test_r1_other_field_maps_missing_field() -> None:
-    evidence = {"field_key": "invoice_number", "source_document_absence_confirmed": False}
-    assert rule_fact_values("R1_REQUIRED_DETAILS", "invoice_number", evidence) == {
-        "missing_field": "invoice_number"}
+@pytest.mark.parametrize("field", ["invoice_number", "invoice_date", "buyer.name",
+                                   "totals.grand_total_fils"])
+def test_r1_other_extraction_gap_never_maps_missing_field(field: str) -> None:
+    evidence = {"field_key": field, "field_state": "extraction_gap",
+                "source_document_absence_confirmed": False}
+    assert rule_fact_values("R1_REQUIRED_DETAILS", field, evidence) == {}
+
+
+def test_r1_untyped_trn_gap_yields_no_facts() -> None:
+    evidence = {"field_key": "supplier.trn", "source_document_absence_confirmed": False}
+    assert rule_fact_values("R1_REQUIRED_DETAILS", "supplier.trn", evidence) == {}
 
 
 def test_r3_maps_attachment_and_threshold() -> None:

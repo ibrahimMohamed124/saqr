@@ -163,7 +163,13 @@ class RunSnapshot(AgentModel):
             if event.kind == "model_admitted":
                 models += 1
                 if (
-                    previous.kind not in ("started", "tool_result") or models > 6
+                    (
+                        previous.kind not in ("started", "tool_result")
+                        and not (
+                            previous.kind == "model_result"
+                            and previous.outcome in ("failed", "timeout")
+                        )
+                    ) or models > 6
                     or previous.outcome == "interrupted"
                     or event.call_id != f"{self.run_id}:model:{models}"
                 ):

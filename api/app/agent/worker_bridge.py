@@ -9,7 +9,7 @@ from app.agent.semantic_guard import CheckedRecommendation, manual_review
 from app.agent.state import Checkpoint, RunSnapshot
 from app.agent.tools import ToolResult
 from app.integrations.llm_provider import LLMAdapter
-from app.schemas.agent import Fact, FindingContext, FindingScope, safe_id
+from app.schemas.agent import Fact, FindingContext, FindingScope, ToolName, safe_id
 
 RULESET_VERSION = "demo-provisional-2026-12-03"
 TOLERANCE_FILS = 1
@@ -161,6 +161,12 @@ class ScopedRuleEvidence:
     """Minimal read-only source; authenticated lookup implementations remain I.06."""
 
     context: FindingContext
+
+    def available_tools(self, context: FindingContext) -> tuple[ToolName, ...]:
+        if context == self.context and context.scope.rule_id == "R2_VAT_ARITHMETIC":
+            if any(f.role == "expected_vat" and f.source == "rule" for f in context.facts):
+                return ("vat_calculator",)
+        return ()
 
     async def supplier_lookup(self, context: FindingContext) -> ToolResult:
         return ToolResult(scope=context.scope, status="unavailable", facts=())

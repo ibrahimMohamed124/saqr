@@ -1,7 +1,7 @@
 """Configured Investigator runtime wired into the processing worker.
 
 It implements ``CheckedInvestigatorRuntime``: scope revalidation against the database,
-a fresh shared execution budget per run, bounded concurrency and bounded transient retries.
+one shared execution budget per finding, bounded concurrency and bounded transient retries.
 Results still flow through ``investigate_checked`` (semantic guard) and then through
 ``persist_checked_investigation``, which re-validates before anything is stored.
 """
@@ -22,7 +22,6 @@ from app.agent.investigator import (
     investigate_checked,
 )
 from app.agent.tools import EvidenceSource
-from app.agent.worker_bridge import ScopedRuleEvidence
 from app.core.config import Settings
 from app.db.session import get_sessionmaker
 from app.integrations.execution_budget import ExecutionBudget, ExecutionLimits
@@ -31,9 +30,9 @@ from app.integrations.openai_compatible import OpenAICompatibleTransport
 from app.integrations.openai_responses import OpenAIResponsesTransport
 from app.schemas.agent import FindingContext, FindingScope
 from app.services.investigator_context import load_finding_context
+from app.services.investigator_evidence import PersistedRuleEvidence
 
 logger = logging.getLogger(__name__)
-_TRANSIENT = frozenset({"failed", "timeout"})
 
 
 class _ProcessInvestigatorSlots:
@@ -126,7 +125,7 @@ class ConfiguredInvestigatorRuntime:
                 max_input_tokens=s.investigator_max_input_tokens,
                 max_output_tokens=s.investigator_output_tokens_per_call
                 * s.investigator_max_model_calls,
-                max_retries=0,
+                max_retries=self._settings.investigator_max_retries,
                 max_tool_calls=s.investigator_max_tool_calls,
                 max_concurrent_calls=1,
             ),
@@ -159,34 +158,19 @@ class ConfiguredInvestigatorRuntime:
         if context is None or context.scope != scope:
             raise ValueError("STALE_INVESTIGATION_SCOPE")  # worker records no fake result
         async with self._slots.slot():
-            result: CheckedInvestigation | None = None
-            source = self._source or ScopedRuleEvidence(context)
-            for attempt_no in range(self._settings.investigator_max_retries + 1):
-                adapter, limits = self._run_parts()
-                result = await investigate_checked(
-                    run_id=f"{scope.finding_id}:run{attempt_no + 1}",
-                    context=context,
-                    adapter=adapter,
-                    source=source,
-                    budget=limits,
-                )
-                if not _is_transient_failure(result):
-                    break
-                logger.info(
-                    "investigator_transient_failure finding_id=%s try=%s",
-                    scope.finding_id,
-                    attempt_no + 1,
-                )
-        assert result is not None
+            source = self._source or PersistedRuleEvidence(
+                context, attempt_id, self._settings.ruleset_path,
+            )
+            adapter, limits = self._run_parts()
+            result = await investigate_checked(
+                run_id=f"{scope.finding_id}:run1",
+                context=context,
+                adapter=adapter,
+                source=source,
+                budget=limits,
+                max_transient_retries=self._settings.investigator_max_retries,
+            )
         return context, result
-
-
-def _is_transient_failure(result: CheckedInvestigation) -> bool:
-    snapshot = result.snapshot
-    if snapshot.status != "fallback":
-        return False
-    results = [event for event in snapshot.events if event.kind == "model_result"]
-    return bool(results) and results[-1].outcome in _TRANSIENT
 
 
 def build_default_investigator_runtime(

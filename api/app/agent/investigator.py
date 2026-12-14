@@ -96,12 +96,13 @@ class InvestigationResult:
 
 def _projection(
     context: FindingContext, facts: dict[str, Fact], lookups: dict[ToolName, LookupStatus],
+    available_tools: tuple[ToolName, ...],
 ) -> str:
     return json.dumps({
         "rule_id": context.scope.rule_id,
         "ruleset_version": context.scope.ruleset_version,
         "facts": [fact.projection() for fact in facts.values()],
-        "available_tools": TOOLS,
+        "available_tools": available_tools,
         "allowed_templates": template_catalog(context.scope.rule_id),
         "lookup_status": lookups,
     }, ensure_ascii=False, separators=(",", ":"))
@@ -138,8 +139,13 @@ async def investigate(
     source: EvidenceSource,
     budget: InvestigatorBudget,
     checkpoint: Checkpoint | None = None,
+    max_transient_retries: int = 0,
 ) -> InvestigationResult:
-    """One bounded run; no retries or continuation of an interrupted run ID."""
+    """One bounded run; transient retries share its ledger and event stream."""
+    if type(max_transient_retries) is not int or not 0 <= max_transient_retries <= 3:
+        raise ValueError("Invalid transient retry limit")
+    retries = 0
+    retry_next = False
     seconds = budget.timeout_seconds
     shared = adapter.execution_budget
     if shared is not None:
@@ -147,6 +153,18 @@ async def investigate(
     deadline = monotonic() + seconds
     facts = {fact.id: fact for fact in context.facts}
     lookups: dict[ToolName, LookupStatus] = {}
+    capability = getattr(source, "available_tools", None)
+    # Older explicitly injected test/integration sources retain their full interface.
+    advertised = capability(context) if callable(capability) else TOOLS
+    allowed = tuple(tool for tool in TOOLS if tool in advertised)
+
+    def available() -> tuple[ToolName, ...]:
+        if snapshot.tool_calls >= budget.max_tool_calls:
+            return ()
+        if shared is not None and shared.tool_calls >= shared.limits.max_tool_calls:
+            return ()
+        return tuple(tool for tool in allowed if not callable(capability) or tool not in lookups)
+
     snapshot = RunSnapshot(
         run_id=run_id, scope=context.scope, events=(RunEvent(sequence=1, kind="started"),),
     )
@@ -183,10 +201,14 @@ async def investigate(
             <= budget.max_total_output_tokens
         )
 
+    if not facts:
+        # No server-owned fact can ground a recommendation: skip the paid model call.
+        return await fallback("manual_review")
+
     while True:
         if not can_admit_model() or len(facts) > budget.max_facts:
             return await fallback("budget_exhausted")
-        text = _projection(context, facts, lookups)
+        text = _projection(context, facts, lookups, available())
         if len(text.encode("utf-8")) > budget.max_context_bytes:
             return await fallback("budget_exhausted")
 
@@ -201,7 +223,7 @@ async def investigate(
                 model=adapter.model, instructions=INSTRUCTIONS, schema=Decision.model_json_schema(),
                 pages=(), prompt_version=PROMPT_VERSION, schema_version=SCHEMA_VERSION,
                 timeout_seconds=remaining(), max_output_tokens=budget.max_output_tokens_per_call,
-                text_context=text, correlation_id=call_id,
+                text_context=text, correlation_id=call_id, is_retry=retry_next,
             ))
         except LLMError as exc:
             failure: Outcome = "timeout" if exc.code == "PROVIDER_TIMEOUT" else "failed"
@@ -209,10 +231,24 @@ async def investigate(
                 "model_result", call_id=call_id, outcome=failure,
                 duration_ms=int((monotonic() - started) * 1000),
             )
+            if (
+                exc.code in ("PROVIDER_TIMEOUT", "PROVIDER_UNAVAILABLE", "RATE_LIMITED")
+                and exc.admitted is not False
+                and retries < max_transient_retries
+                and can_admit_model()
+                and shared is not None
+                and shared.remaining_seconds > 0
+                and shared.retries < shared.limits.max_retries
+                and shared.model_calls < shared.limits.max_model_calls
+            ):
+                retries += 1
+                retry_next = True
+                continue
             return await fallback(
                 "budget_exhausted" if exc.code == "EXECUTION_BUDGET_EXHAUSTED" else failure,
             )
 
+        retry_next = False
         observation = _observation(reply.metadata)
         try:
             if len(reply.text.encode("utf-8")) > budget.max_context_bytes:
@@ -240,9 +276,9 @@ async def investigate(
             return InvestigationResult(snapshot, decision, tuple(facts.values()))
 
         tool = decision.tool
-        if tool is None:
+        if tool is None or tool not in allowed:
             return await fallback("invalid_decision")
-        if snapshot.tool_calls >= budget.max_tool_calls or not can_admit_model():
+        if tool not in available() or not can_admit_model():
             return await fallback("budget_exhausted")
         tool_call_id = f"{run_id}:tool:{snapshot.tool_calls + 1}"
         await record("tool_admitted", call_id=tool_call_id, tool=tool)
@@ -269,9 +305,8 @@ async def investigate(
             )
             proposed = {**facts, **{fact.id: fact for fact in additions}}
             proposed_status = {**lookups, tool: status}
-            if len(_projection(context, proposed, proposed_status).encode("utf-8")) > (
-                budget.max_context_bytes
-            ):
+            projected = _projection(context, proposed, proposed_status, available())
+            if len(projected.encode("utf-8")) > budget.max_context_bytes:
                 status, additions = "rejected", ()
         except LLMError as exc:
             if exc.code == "EXECUTION_BUDGET_EXHAUSTED":
@@ -293,6 +328,12 @@ async def investigate(
         )
         facts.update((fact.id, fact) for fact in additions)
         lookups[tool] = status
+        if (
+            callable(capability) and tool == "similar_invoices"
+            and context.scope.rule_id == "R4_POSSIBLE_DUPLICATE" and status != "found"
+        ):
+            # A failed current recheck cannot be ignored in favor of older rule evidence.
+            return await fallback("manual_review")
 
 
 async def recover_interrupted(
@@ -329,13 +370,14 @@ async def investigate_checked(
     source: EvidenceSource,
     budget: InvestigatorBudget,
     checkpoint: Checkpoint | None = None,
+    max_transient_retries: int = 0,
 ) -> CheckedInvestigation:
     """Worker entry point: shared admission plus deterministic semantic verification."""
     if adapter.execution_budget is None:
         raise ValueError("Checked investigation requires a shared execution budget")
     result = await investigate(
         run_id=run_id, context=context, adapter=adapter, source=source,
-        budget=budget, checkpoint=checkpoint,
+        budget=budget, checkpoint=checkpoint, max_transient_retries=max_transient_retries,
     )
     if result.snapshot.status != "candidate_pending_guard":
         return CheckedInvestigation(result.snapshot, manual_review())
