@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { decodeInvoice, ContractError } from "@/lib/api/decode";
 import { createHttpApi } from "@/lib/api/http";
-import { overlaysForPage, findingPage, pageDimensionsMatch } from "@/lib/invoice-review";
+import {
+  groupFindingsForDisplay,
+  overlaysForPage,
+  findingPage,
+  pageDimensionsMatch,
+} from "@/lib/invoice-review";
+import type { Finding } from "@/lib/api/contracts";
 
 const page = (page_index: number) => ({ page_index, width_px: 800, height_px: 1000, mime_type: "image/png" });
 const box = { page: 1, x: .65, y: .38, width: .27, height: .055, field_key: "total_vat_fils" };
@@ -17,6 +23,57 @@ const detail = () => ({
     { id: "accepted", rule_id: "R2_VAT_ARITHMETIC", severity: "HIGH", status: "ACCEPTED",
       field_key: "total_vat_fils", message: "Reviewed", boxes: [box] },
   ],
+});
+
+const displayFinding = (id: string, rule_id: string, field_key: string | null): Finding => ({
+  id,
+  rule_id,
+  severity: "HIGH",
+  status: "OPEN",
+  field_key,
+  message: `Finding ${id}`,
+  boxes: [],
+});
+
+describe("finding presentation groups", () => {
+  it("groups R2 field comparisons without merging their finding identities or evidence", () => {
+    const input = [
+      displayFinding("r1", "R1_REQUIRED_DETAILS", "supplier.trn"),
+      displayFinding("subtotal", "R2_VAT_ARITHMETIC", "totals.subtotal_fils"),
+      displayFinding("r4", "R4_POSSIBLE_DUPLICATE", "invoice_number"),
+      displayFinding("vat", "R2_VAT_ARITHMETIC", "totals.total_vat_fils"),
+      displayFinding("grand-total", "R2_VAT_ARITHMETIC", "totals.grand_total_fils"),
+    ];
+
+    const groups = groupFindingsForDisplay(input);
+    const arithmetic = groups.find(group => group.rule_id === "R2_VAT_ARITHMETIC");
+
+    expect(groups.map(group => group.rule_id)).toEqual([
+      "R1_REQUIRED_DETAILS",
+      "R2_VAT_ARITHMETIC",
+      "R4_POSSIBLE_DUPLICATE",
+    ]);
+    expect(arithmetic?.items.map(item => [item.finding.id, item.index])).toEqual([
+      ["subtotal", 1],
+      ["vat", 3],
+      ["grand-total", 4],
+    ]);
+    expect(arithmetic?.items.map(item => item.finding.field_key)).toEqual([
+      "totals.subtotal_fils",
+      "totals.total_vat_fils",
+      "totals.grand_total_fils",
+    ]);
+    expect(arithmetic?.items.every(item => input[item.index] === item.finding)).toBe(true);
+  });
+
+  it("keeps a single R2 finding as a single display item", () => {
+    const finding = displayFinding("vat", "R2_VAT_ARITHMETIC", "totals.total_vat_fils");
+    expect(groupFindingsForDisplay([finding])).toEqual([{
+      key: "r2-vat-arithmetic",
+      rule_id: "R2_VAT_ARITHMETIC",
+      items: [{ finding, index: 0 }],
+    }]);
+  });
 });
 
 describe("invoice review geometry", () => {
