@@ -49,6 +49,7 @@ from app.services.processing import (
     notify_queued_attempts,
     queue_invoice_attempt,
     queue_invoice_reprocessing,
+    receipt_totals_for,
     recover_stale_attempts,
 )
 from app.services.upload_files import PreparedCheckRecordUpload, prepare_check_record_upload
@@ -425,6 +426,7 @@ def get_invoice_detail(
         invoice_number=invoice.invoice_number,
         pages=pages,
         status=invoice.status,
+        receipt_totals=receipt_totals_for(invoice),
         extraction=_public_candidate(invoice),
         findings=findings,
         investigations=_public_investigations(

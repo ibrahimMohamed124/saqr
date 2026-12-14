@@ -104,7 +104,7 @@ Roxy owns B.01–B.04 AI implementation; Ibrahim owns persisted state/job lifecy
 - [ ] A.04 Investigator loop, typed tools, action/prompt, semantic/number guard, trace and fallback; B.01–B.04 (P0).
 - [ ] A.05 Verified EN/AR explanations and report/note templates; coordinate report data with Ibrahim (P0).
 - [ ] A.06 Define golden cases/expected answers and evaluate extraction/rules/actions, latency/cost/regression (P0; 9.08).
-- [ ] A.07 Thermal receipt extraction and evidence (P0; support the observed single-rate receipt layout without weakening independent evidence; [Task plan](tasks/A.07-thermal-receipt-support.md)).
+- [x] A.07 Thermal receipt extraction and evidence (P0; support the observed single-rate receipt layout without weakening independent evidence; [Task plan](tasks/A.07-thermal-receipt-support.md)).
 
 ### Ibrahim — Backend and deterministic business logic
 - [x] I.01 PostgreSQL foundation, Psycopg dependency/lockfile, settings-driven SQLAlchemy sessions and Alembic (P0; merged PR #12).

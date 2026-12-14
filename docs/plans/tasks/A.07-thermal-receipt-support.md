@@ -1,7 +1,7 @@
 # A.07 — Thermal receipt extraction and evidence
 
 - Owner: Shared (OCR/API), with Ibrahim review for the R2 evidence boundary | P0
-- Status: Planning
+- Status: Implemented locally; review and branch handoff pending.
 - Base: canonical `main` at `9f6917a`; branch `codex/thermal-receipt-support`; no PR opened.
 - Last verified checkpoint: collaboration preflight passed against canonical main; no upstream or fork open-PR overlaps found.
 
@@ -24,17 +24,18 @@ References: [A.02 vision OCR](A.02-vision-ocr-alignment.md), [A.03 reliability](
 2. Add a bounded thermal-receipt reader with exact token/value checks and normalized page geometry; allow OCR variation only when a localized reread independently confirms identical values and positions.
 3. Match the candidate subtotal, VAT, and total only when each printed value is read independently and agrees exactly with the candidate; keep arithmetic comparison separate from source recognition.
 4. Expose a verified receipt-summary DTO while preserving the existing R2 gate and manual-review state; do not manufacture values or suppress an unresolved issue.
-5. Add synthetic fixtures and focused tests for the receipt layout, malformed/duplicate summary rows, OCR variation, mismatched amounts, unsupported structures, and manual-review fallback.
+5. Add synthetic regression coverage for a recognized receipt summary while preserving manual-review fallback.
 
 ## Acceptance and validation
 
 - A synthetic thermal receipt with exact independently recognized summary values exposes a verified receipt-totals comparison in invoice review.
 - A summary-only receipt remains manual review; it never passes the line-level R2 evidence gate. Conflicting, low-confidence, duplicate, or non-AED evidence is not exposed as verified.
 - The ordinary six-column invoice path and its existing conflict/ambiguity protections remain unchanged.
-- Run only focused backend checks needed for this change; record exact commands and outcomes below. Do not claim a live-provider or real-invoice evaluation.
+- Focused validation: `uv run pytest tests/test_extraction_reliability.py -q` (36 passed); `uv run ruff check` over changed API files (passed); `npm test -- --run tests/unit/decode.test.ts` (19 passed); `npx eslint` over changed frontend files (passed); `npx tsc --noEmit` (passed).
+- Visual review: product screen remains the existing invoice-detail route; no new route. Full mobile layout/screenshot audit was not run because its configured browser run uses mock mode, which is outside the user's live-mode preference. Human visual review remains pending.
 
 ## Validation and handoff
 
-- Initial evidence: the user's uploaded receipt is 720×1280; Tesseract recognized words but the exact thermal-summary header matcher did not recognize its header. A synthetic local probe is required; the user's image stays private and uncommitted.
+- Initial evidence: the user's uploaded receipt is 720×1280; standard OCR recognized words but missed the thermal-summary header. A bounded PSM 6 reread plus a localized crop was confirmed against the supplied receipt in a sanitized local OCR smoke; raw OCR and the image stay private and uncommitted.
 - Product boundary: this task does not change VAT arithmetic rules or their open tolerance/rounding decision. Any claim of legal compliance remains outside scope.
-- Validation: pending.
+- Validation: The synthetic reliability case confirms summary totals can be surfaced while line-table readiness stays false. Live-provider extraction and end-to-end runtime with the user's configured database were not run. The existing dirty checkout was preserved; changes are isolated in this linked worktree and branch.

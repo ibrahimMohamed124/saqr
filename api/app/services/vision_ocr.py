@@ -6,10 +6,17 @@ from dataclasses import dataclass, field
 from time import monotonic
 
 from app.integrations.llm_provider import LLMError, VisionPage
-from app.integrations.ocr_tesseract import OCRError, OCRErrorCode, OCRPage, OCRReader
+from app.integrations.ocr_tesseract import (
+    OCRError,
+    OCRErrorCode,
+    OCRPage,
+    OCRReader,
+    TesseractOCR,
+)
 from app.services.canonical_pages import PageLimits, validate_pages
 from app.services.extraction import ExtractionResult, ExtractionService
 from app.services.field_alignment import FieldBox, align_fields
+from app.services.receipt_ocr import refine_receipt
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +69,11 @@ async def read_invoice(
                     or observed.height_px != page.height_px
                 ):
                     raise OCRError("OCR_INVALID_OUTPUT")
+                if len(pages) == 1 and isinstance(ocr, TesseractOCR) and remaining() > 0.5:
+                    observed = await refine_receipt(
+                        page, observed, ocr, timeout_seconds=remaining() - 0.25,
+                        min_confidence=min_confidence,
+                    )
                 result.append(observed)
         except OCRError as exc:
             return (), exc.code

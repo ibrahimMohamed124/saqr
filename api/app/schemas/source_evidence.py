@@ -8,6 +8,28 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.finding import InvoiceBoxRead
 
+
+class ReceiptTotalsRead(BaseModel):
+    """Independent reading of a printed receipt summary; not an R2 result."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    subtotal_fils: int = Field(ge=0)
+    vat_fils: int = Field(ge=0)
+    total_fils: int = Field(ge=0)
+    rate_bps: int = Field(ge=0, le=10000)
+    sum_matches: bool
+
+    @classmethod
+    def compare(cls, subtotal: int, vat: int, total: int, rate_bps: int) -> ReceiptTotalsRead:
+        return cls(
+            subtotal_fils=subtotal,
+            vat_fils=vat,
+            total_fils=total,
+            rate_bps=rate_bps,
+            sum_matches=subtotal + vat == total,
+        )
+
+
 SourceFieldKey = Literal[
     "invoice_number",
     "invoice_date",
