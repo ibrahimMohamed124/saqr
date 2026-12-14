@@ -122,7 +122,7 @@ def _thermal_receipt_png(*, total_anchor: str = "105.50") -> bytes:
     bold = ImageFont.truetype(str(bold_path), 30)
     small = ImageFont.truetype(str(regular_path), 25)
     bold_small = ImageFont.truetype(str(bold_path), 25)
-    summary_values = ImageFont.truetype(str(bold_path), 40)
+    summary_values = ImageFont.truetype(str(bold_path), 38)
 
     lines = [
         ("FALCON OFFICE SUPPLIES LLC", bold),
