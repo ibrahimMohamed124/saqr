@@ -1,4 +1,4 @@
-import { MAX_BATCH_INVOICES, pageMimeTypes, type InvoicePage, type Batch, type Client, type ClientReport, type ReportEvent, type InvoiceDetail, type InvoiceSummary, type Locale, type SaqrApi } from "./contracts";
+import { MAX_BATCH_INVOICES, MAX_UPLOAD_FILE_BYTES, pageMimeTypes, type InvoicePage, type Batch, type Client, type ClientReport, type ReportEvent, type InvoiceDetail, type InvoiceSummary, type Locale, type SaqrApi } from "./contracts";
 import { ApiError } from "./http";
 import { demoCases, demoPageBlob, makeDemoInvoice } from "./fixtures";
 
@@ -6,7 +6,7 @@ type RecordItem = { summary: InvoiceSummary; detail: InvoiceDetail; readyAt: num
 // Only already-prepared raster uploads may be previewed in the mock session.
 async function uploadedPage(file: File): Promise<InvoicePage[]> {
   const mime = pageMimeTypes.find(type => type === file.type);
-  if (!mime || file.size > 20 * 1024 * 1024) return [];
+  if (!mime || file.size > MAX_UPLOAD_FILE_BYTES) return [];
   function dimensions(width: number, height: number): InvoicePage[] {
     return mime && width > 0 && height > 0 && width * height <= 50_000_000
       ? [{ page_index: 0, width_px: width, height_px: height, mime_type: mime }] : [];
