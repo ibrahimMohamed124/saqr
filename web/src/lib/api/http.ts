@@ -1,4 +1,9 @@
-import { pageMimeTypes, type SaqrApi } from "./contracts";
+import {
+  MAX_INVOICE_PAGE_BYTES,
+  MAX_UPLOAD_PAGES,
+  pageMimeTypes,
+  type SaqrApi,
+} from "./contracts";
 import { decodeBatch, decodeClient, decodeClientList, decodeId, decodeInvoice, decodeReport, decodeReportEvent, decodeUpload, ContractError } from "./decode";
 
 export class ApiError extends Error {
@@ -39,7 +44,7 @@ export function createHttpApi(baseUrl: string, fetcher: typeof fetch = fetch): S
     getBatch: (id, signal) => request(batch(id), decodeBatch, { signal }),
     retryInvoice: (id, signal) => request("/invoices/" + encodeURIComponent(id) + "/retry", () => undefined, post({}, signal)),
     async getInvoicePage(id, index, signal) {
-      if (!id.trim() || !Number.isInteger(index) || index < 0 || index >= 30) throw new ContractError("page identity");
+      if (!id.trim() || !Number.isInteger(index) || index < 0 || index >= MAX_UPLOAD_PAGES) throw new ContractError("page identity");
       let res: Response;
       try {
         res = await fetcher(root + "/invoices/" + encodeURIComponent(id) + "/pages/" + index, {
@@ -51,7 +56,7 @@ export function createHttpApi(baseUrl: string, fetcher: typeof fetch = fetch): S
       }
       if (!res.ok) { await res.body?.cancel(); throw new ApiError("PAGE_UNAVAILABLE", res.status); }
       const type = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";
-      const cap = 20 * 1024 * 1024;
+      const cap = MAX_INVOICE_PAGE_BYTES;
       if (!pageMimeTypes.some(mime => mime === type) || Number(res.headers.get("content-length")) > cap || !res.body) {
         await res.body?.cancel();
         throw new ContractError("page content");
