@@ -84,10 +84,12 @@ _INVOICE_NUMBER_WARNINGS = frozenset({
 def _receipt_totals(
     candidate: InvoiceExtraction, pages: tuple[OCRPage, ...], min_confidence: float,
 ) -> ReceiptTotalsRead | None:
-    if len(pages) != 1 or pages[0].receipt is None or candidate.currency != "AED":
+    if len(pages) != 1 or candidate.currency != "AED":
         return None
     page = pages[0]
     block = page.receipt
+    if block is None:
+        return None
     if len(block.header) != 8 or len(block.values) != 4 or len(block.total) != 4:
         return None
 
@@ -128,7 +130,10 @@ def _receipt_totals(
     ):
         return None
 
-    rate_token = _normalize(block.values[0].text).removesuffix("%")
+    rate_text = _normalize(block.values[0].text)
+    if not rate_text.endswith("%") or type(block.rate_bps) is not int:
+        return None
+    rate_token = rate_text.removesuffix("%")
     try:
         rate = Decimal(rate_token)
     except InvalidOperation:
@@ -148,10 +153,12 @@ def _receipt_field_observations(
     pages: tuple[OCRPage, ...],
 ) -> tuple[FieldObservation, ...]:
     """Use the independently matched receipt summary for only its three amount fields."""
-    if len(pages) != 1 or pages[0].receipt is None:
+    if len(pages) != 1:
         return fields
     page = pages[0]
     block = page.receipt
+    if block is None:
+        return fields
     confidence_floor = min(
         word.confidence for word in (*block.header, *block.values, *block.total)
     )
