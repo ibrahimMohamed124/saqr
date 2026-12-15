@@ -44,7 +44,7 @@ Rows marked Pending in the historical phase tables below are not automatically c
 | 7.02–7.05 Character runtime | Roxy | P0 | Merged | [Task plan](tasks/7.02-7.05-saqr-character.md) | [#57](https://github.com/Roxyh-code/saqr/pull/57) |
 | 8 Client report | Roxy | P0 | Pending | — | — |
 | A.05–A.06 Verified content and evaluation | Roxy | P0 | Pending | — | — |
-| 9.02 HTTP upload-to-thermal-receipt E2E | Ibrahim (shared boundary) | P0 | In Progress | [Task plan](tasks/9.02-backend-invoice-e2e.md) | — |
+| 9.02 HTTP upload-to-thermal-receipt E2E | Ibrahim (shared boundary) | P0 | In Progress | [Task plan](tasks/9.02-backend-invoice-e2e.md) | [#49](https://github.com/ibrahimMohamed124/saqr/pull/49) |
 | 9 Integration and release | Shared | P0 | Pending | — | — |
 
 ## Current ownership and delivery windows
