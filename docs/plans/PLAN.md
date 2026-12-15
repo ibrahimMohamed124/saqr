@@ -1,18 +1,18 @@
 # Saqr — Master Development Plan v0.8
 
-Historical schedule baseline: 2026-12-03. Current upstream reconciliation: 2026-12-12 against canonical `main` commit `1654cf1b3c354ade62c1ac5a8d0bc5ec7d431a71`. The original Dec 7, 2026 target date has passed; this plan does not record a submission outcome. The phase checklists below preserve the historical schedule and owner allocations; use the current-main reconciliation and task records below for actual backend status. Historical PR numbers may refer to [Roxyh-code/saqr](https://github.com/Roxyh-code/saqr), not upstream. P0 = core, P1 = stretch, P2 = optional. One independently reviewable logical change per PR; no automatic merge. Confirm shared contracts and owner approvals before changing cross-owner work.
+Historical schedule baseline: 2026-12-03. Current upstream reconciliation: 2026-12-14 against canonical `main` commit `f017201dbfd40154d758303e52de2ec8303fbda9`. The original Dec 7, 2026 target date has passed; this plan does not record a submission outcome. The phase checklists below preserve the historical schedule and owner allocations; use the current-main reconciliation and task records below for actual backend status. Historical PR numbers may refer to [Roxyh-code/saqr](https://github.com/Roxyh-code/saqr), not upstream. P0 = core, P1 = stretch, P2 = optional. One independently reviewable logical change per PR; no automatic merge. Confirm shared contracts and owner approvals before changing cross-owner work.
 
 ## Tracking convention
 
 Use [task-plan template](tasks/TEMPLATE.md) and [execution workflow](../13-agentic-workflow.md). The historical phase checklists below retain stable IDs and merged evidence; the active work-package index links detailed plans and PRs. A missing task-plan link means not yet planned, not implemented. Status vocabulary: Pending, Planning, In Progress, Validating, In Review, Merged, Blocked. Reconcile actual PR/check state on resume and after merge; never mark a feature complete from a design-only PR.
 
-## Canonical upstream reconciliation — 2026-12-12
+## Canonical upstream reconciliation — 2026-12-14
 
-Current source of truth: `ibrahimMohamed124/saqr:main` at `1654cf1b3c354ade62c1ac5a8d0bc5ec7d431a71`.
+Current source of truth: `ibrahimMohamed124/saqr:main` at `f017201dbfd40154d758303e52de2ec8303fbda9`.
 
 - Backend work packages I.01–I.07 are implemented on canonical `main`. I.07's upload chunking and bounded in-process dispatcher changes were merged by [PR #35](https://github.com/ibrahimMohamed124/saqr/pull/35).
 - The merged SHA passed [CI run #49006738791](https://github.com/ibrahimMohamed124/saqr/actions/runs/49006738791): Backend (Python 3.12), Frontend (Node.js 26), mobile Chromium and mobile WebKit. [CodeQL run #49006738808](https://github.com/ibrahimMohamed124/saqr/actions/runs/49006738808) also passed.
-- Backend validation includes PostgreSQL migration checks and a disposable-schema pipeline integration test covering the real invoice worker, deterministic mock Investigator transport and report endpoints. It is not a real-provider quality benchmark, end-to-end browser upload test, or deployed production smoke.
+- Backend validation includes PostgreSQL migration checks and a disposable-schema pipeline integration test covering the real invoice worker, deterministic mock Investigator transport and report endpoints. PR #48 additionally merged thermal-receipt OCR preprocessing, receipt summary matching and R2 source-evidence gating; its post-merge backend/frontend/browser CI and CodeQL passed. This does not yet establish a live-provider quality benchmark, HTTP upload-to-real-OCR acceptance or deployed production smoke.
 - Production remains blocked by missing authentication and tenant isolation, unapproved UAE VAT/FTA rules, unresolved report/SupplierNote policy and unavailable real Investigator evidence adapters. The 11-case synthetic evaluation harness has not produced a recorded live provider/OCR run or actual-app scoring report. Physical-device tests, actual voice/WhatsApp rehearsal and deployment/public URL evidence remain outstanding.
 - The backend worker pool is process-local and bounded; operate one API worker. A durable external queue is not implemented. Use synthetic invoices only; production data routes remain fail-closed.
 
@@ -44,6 +44,7 @@ Rows marked Pending in the historical phase tables below are not automatically c
 | 7.02–7.05 Character runtime | Roxy | P0 | Merged | [Task plan](tasks/7.02-7.05-saqr-character.md) | [#57](https://github.com/Roxyh-code/saqr/pull/57) |
 | 8 Client report | Roxy | P0 | Pending | — | — |
 | A.05–A.06 Verified content and evaluation | Roxy | P0 | Pending | — | — |
+| 9.02 HTTP upload-to-thermal-receipt E2E | Ibrahim (shared boundary) | P0 | In Progress | [Task plan](tasks/9.02-backend-invoice-e2e.md) | [#49](https://github.com/ibrahimMohamed124/saqr/pull/49) |
 | 9 Integration and release | Shared | P0 | Pending | — | — |
 
 ## Current ownership and delivery windows
@@ -208,7 +209,7 @@ Foundation merged in #26–28; tests #31 and lockfile repair #33. Checked means 
 
 ### Phase 9 — Integration, QA & Deployment
 - [ ] 9.01 Real API Integration (P0)
-- [ ] 9.02 End-to-end Workflow Testing (P0)
+- [ ] 9.02 End-to-end Workflow Testing (P0; HTTP upload, real Tesseract receipt reread and R2/manual-review acceptance in progress)
 - [ ] 9.03 Physical Mobile Device Testing (P0)
 - [ ] 9.04 Accessibility & Responsive QA (P0)
 - [ ] 9.05 Performance, Pipeline Observability & Error Handling (P0; correlate stages, usage, versions, retries/fallback and latency)
