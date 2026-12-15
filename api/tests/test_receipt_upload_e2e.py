@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import subprocess
 import uuid
@@ -113,7 +114,10 @@ def _thermal_receipt_png(*, total_anchor: str = "105.50") -> bytes:
     """Render a phone-sized receipt in code; no real invoice image enters the repository."""
     fonts = _font_paths()
     if fonts is None:
-        pytest.skip("DejaVu Sans Mono fonts are unavailable for the synthetic OCR fixture")
+        message = "DejaVu Sans Mono fonts are required for the synthetic OCR fixture"
+        if os.environ.get("CI", "").casefold() == "true":
+            pytest.fail(f"CI environment is missing a required fixture dependency: {message}")
+        pytest.skip(message)
 
     regular_path, bold_path = fonts
     image = Image.new("RGB", (720, 1280), (246, 243, 234))
@@ -157,7 +161,10 @@ def _thermal_receipt_png(*, total_anchor: str = "105.50") -> bytes:
 def _require_tesseract_english() -> None:
     executable = shutil.which("tesseract")
     if executable is None:
-        pytest.skip("Tesseract is not installed; CI installs tesseract-ocr")
+        message = "Tesseract is not installed"
+        if os.environ.get("CI", "").casefold() == "true":
+            pytest.fail(f"CI environment is missing a required OCR dependency: {message}")
+        pytest.skip(message)
     result = subprocess.run(
         [executable, "--list-langs"],
         capture_output=True,
@@ -166,7 +173,10 @@ def _require_tesseract_english() -> None:
         timeout=10,
     )
     if result.returncode != 0 or "eng" not in result.stdout.split():
-        pytest.skip("Tesseract English language data is unavailable; CI installs tesseract-ocr-eng")
+        message = "Tesseract English language data is unavailable"
+        if os.environ.get("CI", "").casefold() == "true":
+            pytest.fail(f"CI environment is missing a required OCR dependency: {message}")
+        pytest.skip(message)
 
 
 @pytest.fixture
@@ -178,9 +188,12 @@ def receipt_env(
     try:
         with admin_engine.connect() as connection:
             connection.execute(text("SELECT 1"))
-    except OperationalError:
+    except OperationalError as exc:
         admin_engine.dispose()
-        pytest.skip("PostgreSQL is not reachable; CI provisions PostgreSQL 17")
+        message = f"PostgreSQL is not reachable: {exc}"
+        if os.environ.get("CI", "").casefold() == "true":
+            pytest.fail(f"CI environment is missing a required database dependency: {message}")
+        pytest.skip(message)
 
     schema = f"e2e_receipt_{uuid.uuid4().hex[:12]}"
     with admin_engine.begin() as connection:
