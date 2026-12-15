@@ -69,9 +69,11 @@ jobs:
       - name: Install independent OCR engine and English data
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
           tesseract --version
           tesseract --list-langs | grep -Fx eng
+          test -f /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
+          test -f /usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf
 
       - name: Verify Alembic migrations
         run: |
