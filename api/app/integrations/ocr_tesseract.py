@@ -24,8 +24,8 @@ _HEADER = (
 
 _MAX_OCR_EDGE = 3600
 _MAX_OCR_UPSCALE = 3.0
-_DATE_FRAGMENT = re.compile(r"^[0-9]{1,2}[/.-][0-9]{1,2}$")
-_DATE_COMPLETE = re.compile(r"^[0-9]{1,2}[/.-][0-9]{1,2}[/.-][0-9]{4}$")
+_DATE_FRAGMENT = re.compile(r"^([0-9]{1,2})[/.-]([0-9]{1,2})$")
+_DATE_COMPLETE = re.compile(r"^([0-9]{1,2})[/.-]([0-9]{1,2})[/.-]([0-9]{4})$")
 _ISO_COMPLETE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _YEAR = re.compile(r"^[0-9]{4}$")
 _DATE_LABELS = frozenset({"date", "invoice date", "تاريخ", "تاريخ الفاتورة"})
@@ -178,6 +178,54 @@ def _date_evidence_words(page: OCRPage) -> list[tuple[OCRWord, OCRWord]]:
     return pairs
 
 
+def _sparse_date_is_truncated(sparse_text: str, primary_text: str) -> bool:
+    """Accept a fuller same-pixel primary reading when sparse OCR drops a month digit."""
+    sparse_parts = _normalized_word(sparse_text).split()
+    if len(sparse_parts) != 2:
+        return False
+    sparse_date = _DATE_FRAGMENT.fullmatch(sparse_parts[0])
+    primary_date = _DATE_COMPLETE.fullmatch(_normalized_word(primary_text))
+    if not sparse_date or not primary_date or not _YEAR.fullmatch(sparse_parts[1]):
+        return False
+    sparse_day, sparse_month = sparse_date.groups()
+    primary_day, primary_month, primary_year = primary_date.groups()
+    return (
+        sparse_day == primary_day
+        and sparse_parts[1] == primary_year
+        and primary_month.startswith(sparse_month)
+        and len(sparse_month) < len(primary_month)
+    )
+
+
+def _matching_primary_date(
+    primary: OCRPage, label: OCRWord, sparse_value: OCRWord,
+) -> OCRWord | None:
+    matches: list[OCRWord] = []
+    label_bottom = label.top + label.height
+    label_right = label.left + label.width
+    for word in primary.words:
+        if not _DATE_COMPLETE.fullmatch(_normalized_word(word.text)):
+            continue
+        word_bottom = word.top + word.height
+        if min(label_bottom, word_bottom) <= max(label.top, word.top):
+            continue
+        gap = word.left - label_right
+        max_gap = min(primary.width_px * 0.45, max(label.height, word.height) * 12)
+        if gap < 0 or gap > max_gap:
+            continue
+        sparse_right = sparse_value.left + sparse_value.width
+        word_right = word.left + word.width
+        if (
+            min(sparse_right, word_right) <= max(sparse_value.left, word.left)
+            or min(sparse_value.top + sparse_value.height, word_bottom)
+            <= max(sparse_value.top, word.top)
+        ):
+            continue
+        if _sparse_date_is_truncated(sparse_value.text, word.text):
+            matches.append(word)
+    return matches[0] if len(matches) == 1 else None
+
+
 def _append_date_evidence(primary: OCRPage, sparse: OCRPage) -> OCRPage:
     pairs = _date_evidence_words(sparse)
     if not pairs:
@@ -187,7 +235,9 @@ def _append_date_evidence(primary: OCRPage, sparse: OCRPage) -> OCRPage:
     for index, (label, value) in enumerate(pairs, start=1):
         block = base_block + index
         added.append(replace(label, block=block, paragraph=1, line=1, number=1))
-        added.append(replace(value, block=block, paragraph=1, line=1, number=2))
+        primary_date = _matching_primary_date(primary, label, value)
+        selected_value = primary_date or value
+        added.append(replace(selected_value, block=block, paragraph=1, line=1, number=2))
     primary_without_partial_date_labels = tuple(
         word for word in primary.words
         if _normalized_word(word.text) not in _DATE_LABELS

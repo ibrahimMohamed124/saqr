@@ -6,7 +6,13 @@ import pytest
 from PIL import Image
 
 from app.integrations.llm_provider import VisionPage
-from app.integrations.ocr_tesseract import OCRPage, OCRWord, TesseractOCR, parse_tsv
+from app.integrations.ocr_tesseract import (
+    OCRPage,
+    OCRWord,
+    TesseractOCR,
+    _append_date_evidence,
+    parse_tsv,
+)
 from app.schemas.extraction import InvoiceExtraction
 from app.services.canonical_pages import PageLimits, validate_pages
 from app.services.field_alignment import align_fields, observe_fields
@@ -242,6 +248,51 @@ def test_sparse_date_pass_is_used_only_when_primary_ocr_misses_date(
     }["invoice_date"]
     assert observed.status == "corroborated"
     assert observed.box is not None
+
+
+def test_sparse_date_digit_drop_uses_unique_full_primary_reading() -> None:
+    invoice = candidate().model_copy(update={"invoice_date": date(2026, 12, 8)})
+    primary = OCRPage(0, 720, 1280, (
+        OCRWord("08/12/2026", 7, 1, 1, 1, 375, 413, 85, 29, 92.1),
+    ))
+    sparse = OCRPage(0, 720, 1280, (
+        OCRWord("Date", 18, 1, 1, 1, 176, 414, 34, 29, 84.1),
+        OCRWord("08/1", 19, 1, 1, 1, 375, 428, 31, 14, 94.9),
+        OCRWord("2026", 22, 1, 1, 1, 426, 426, 34, 15, 96.3),
+    ))
+
+    combined = _append_date_evidence(primary, sparse)
+    observed = {
+        item.field_key: item for item in observe_fields(
+            invoice, (combined,), min_confidence=80,
+        )
+    }["invoice_date"]
+
+    assert observed.status == "corroborated"
+    assert observed.box is not None
+    assert observed.box.confidence == pytest.approx(0.841)
+
+
+def test_sparse_date_digit_drop_does_not_override_a_different_primary_date() -> None:
+    invoice = candidate().model_copy(update={"invoice_date": date(2026, 12, 8)})
+    primary = OCRPage(0, 720, 1280, (
+        OCRWord("08/2/2026", 7, 1, 1, 1, 375, 413, 85, 29, 92.1),
+    ))
+    sparse = OCRPage(0, 720, 1280, (
+        OCRWord("Date", 18, 1, 1, 1, 176, 414, 34, 29, 84.1),
+        OCRWord("08/1", 19, 1, 1, 1, 375, 428, 31, 14, 94.9),
+        OCRWord("2026", 22, 1, 1, 1, 426, 426, 34, 15, 96.3),
+    ))
+
+    combined = _append_date_evidence(primary, sparse)
+    observed = {
+        item.field_key: item for item in observe_fields(
+            invoice, (combined,), min_confidence=80,
+        )
+    }["invoice_date"]
+
+    assert observed.status == "conflict"
+    assert observed.box is None
 
 
 def test_sparse_date_pass_does_not_replace_primary_ocr(
