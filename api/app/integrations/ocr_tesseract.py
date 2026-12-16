@@ -226,6 +226,23 @@ def _matching_primary_date(
     return matches[0] if len(matches) == 1 else None
 
 
+def _same_date_label_position(primary: OCRWord, sparse: OCRWord) -> bool:
+    if _normalized_word(primary.text) not in _DATE_LABELS:
+        return False
+    if _normalized_word(primary.text) != _normalized_word(sparse.text):
+        return False
+    horizontal_overlap = min(
+        primary.left + primary.width, sparse.left + sparse.width,
+    ) - max(primary.left, sparse.left)
+    vertical_overlap = min(
+        primary.top + primary.height, sparse.top + sparse.height,
+    ) - max(primary.top, sparse.top)
+    return (
+        horizontal_overlap >= 0.5 * min(primary.width, sparse.width)
+        and vertical_overlap >= 0.5 * min(primary.height, sparse.height)
+    )
+
+
 def _append_date_evidence(primary: OCRPage, sparse: OCRPage) -> OCRPage:
     pairs = _date_evidence_words(sparse)
     if not pairs:
@@ -238,13 +255,14 @@ def _append_date_evidence(primary: OCRPage, sparse: OCRPage) -> OCRPage:
         primary_date = _matching_primary_date(primary, label, value)
         selected_value = primary_date or value
         added.append(replace(selected_value, block=block, paragraph=1, line=1, number=2))
-    primary_without_partial_date_labels = tuple(
+    sparse_labels = [label for label, _ in pairs]
+    primary_without_recovered_date_labels = tuple(
         word for word in primary.words
-        if _normalized_word(word.text) not in _DATE_LABELS
+        if not any(_same_date_label_position(word, label) for label in sparse_labels)
     )
     return OCRPage(
         primary.index, primary.width_px, primary.height_px,
-        (*primary_without_partial_date_labels, *added), primary.receipt,
+        (*primary_without_recovered_date_labels, *added), primary.receipt,
     )
 
 

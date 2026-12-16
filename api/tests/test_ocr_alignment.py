@@ -295,6 +295,30 @@ def test_sparse_date_digit_drop_does_not_override_a_different_primary_date() -> 
     assert observed.box is None
 
 
+def test_sparse_date_merge_preserves_an_unmatched_primary_date_label() -> None:
+    invoice = candidate().model_copy(update={"invoice_date": date(2026, 12, 8)})
+    primary = OCRPage(0, 720, 1280, (
+        OCRWord("Invoice", 3, 1, 1, 1, 50, 200, 42, 29, 82.0),
+        OCRWord("Date", 3, 1, 1, 2, 100, 200, 34, 29, 82.0),
+        OCRWord("08/12/2026", 7, 1, 1, 1, 375, 413, 85, 29, 92.1),
+    ))
+    sparse = OCRPage(0, 720, 1280, (
+        OCRWord("Date", 18, 1, 1, 1, 176, 414, 34, 29, 84.1),
+        OCRWord("08/1", 19, 1, 1, 1, 375, 428, 31, 14, 94.9),
+        OCRWord("2026", 22, 1, 1, 1, 426, 426, 34, 15, 96.3),
+    ))
+
+    combined = _append_date_evidence(primary, sparse)
+    observed = {
+        item.field_key: item for item in observe_fields(
+            invoice, (combined,), min_confidence=80,
+        )
+    }["invoice_date"]
+
+    assert observed.status == "ambiguous"
+    assert observed.box is None
+
+
 def test_sparse_date_pass_does_not_replace_primary_ocr(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
