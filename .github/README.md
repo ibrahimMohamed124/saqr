@@ -1,3 +1,7 @@
+<p align="center">
+  <a href="https://saqr-web.vercel.app/"><strong>🚀 Open Saqr Live Demo</strong></a>
+</p>
+
 # Saqr
 
 <p align="center">
@@ -41,10 +45,10 @@ A user can capture or upload invoices, follow batch processing, inspect findings
 
 - **Capture invoices on mobile.** Use the camera or select image and PDF files. Each uploaded file represents one invoice; a multi-page PDF remains one invoice.
 - **Review batches.** Follow processing progress and open individual invoice details when a batch finishes.
-- **Keep findings tied to evidence.** Invoice pages are stored as canonical page images. Confirmed evidence can be highlighted on the matching page; uncertain geometry is omitted rather than guessed.
+- **Keep findings tied to evidence.** Invoice pages are stored as canonical page images. Confirmed deterministic findings and independently corroborated OCR fields can be highlighted on the exact source page; uncertain geometry is omitted rather than guessed. The review shows per-field OCR status, the Tesseract line score, first/final reliability passes and any targeted reread outcome. OCR scores are not calibrated probabilities, and raw OCR text is not exposed.
 - **Run deterministic VAT checks.** The configured R1–R4 rules cover required invoice details, VAT arithmetic, supporting check-record presence, and possible duplicate invoices.
 - **Offer an opt-in scan preview.** The live camera preview can send occasional frames to the development API for preliminary OCR/arithmetic hints. It is not a completed invoice audit and does not create persisted findings.
-- **Explain verified findings.** The Investigator runtime is bounded and finding-scoped. It is disabled by default and cannot change rule outcomes, invoice fields, or financial totals.
+- **Explain verified findings.** The bounded Investigator is optional and disabled by default. For explicitly enabled, non-demo processing, its default read-only VAT tool retrieves only the persisted deterministic VAT recomputation for the current R2 finding. The invoice detail API exposes only current-attempt recommendations after semantic verification, together with redacted tool names, outcomes and durations. Unverified candidates and raw model/tool content remain private. Supplier, similar-invoice and legal-source lookups remain unavailable until trusted adapters exist; the Investigator cannot change deterministic rule outcomes, invoice fields or financial totals.
 - **Prepare client summaries.** The report API produces deterministic English and Arabic summaries from current, persisted batch facts. Report versions are tied to a source fingerprint so stale content can be rejected.
 
 The current report implementation is deliberately conservative: supplier notes are withheld until the reporting policy is approved. Report events such as opening or copying a summary are local-action records, not proof that a message was delivered.
@@ -80,9 +84,9 @@ This is a high-level view of the repository's processing boundaries. The Investi
 | Mobile web UI, client setup, camera capture, image/PDF selection, batch and invoice views | Implemented in the frontend; physical-device acceptance is still required |
 | Live scan preview | Experimental, explicit opt-in, development/test-oriented OCR hint only |
 | PostgreSQL models, migrations, private file storage and canonical pages | Backend implementation present; data APIs are not tenant-authorized |
-| Processing attempts, retry/recovery path and eight-invoice synthetic demo batch | Backend MVP implementation present; dispatch still uses in-process FastAPI background tasks |
+| Processing attempts, retry/recovery path and eight-invoice synthetic demo batch | Backend MVP implementation present; a bounded lifespan dispatcher runs up to the configured concurrency (default 2, maximum 8). FastAPI BackgroundTasks only wake it. Run one API worker; this is not a durable external queue. |
 | R1–R4 checks and risk aggregation | Implemented as provisional, versioned engineering fixtures; not an approved FTA ruleset |
-| Investigator runtime and guarded recommendations | Runtime and guards are present; disabled by default, with real evidence-source integrations unavailable |
+| Source evidence and Investigator audit trail | Current-attempt independently corroborated OCR fields, scores/geometry and reliability passes, plus verified EN/AR recommendations and redacted tool activity. The optional Investigator's VAT tool reads persisted R2 recomputation only; raw OCR/model/tool payloads are withheld and unsupported external lookups remain unavailable |
 | Client report API | Current-version, source-fingerprinted EN/AR summaries are implemented; supplier notes remain withheld and final policy/integration validation is pending |
 | Production authentication and tenant isolation | Not implemented; production data routes fail closed rather than exposing unauthenticated data |
 
@@ -189,9 +193,9 @@ Saqr is not ready for customer or production data.
 - **No authentication or tenant authorization:** the current API does not isolate one business's records from another. With <code>APP_ENV=production</code>, data routes return <code>503 AUTHORIZATION_NOT_CONFIGURED</code>; this is a fail-closed deployment guard, not an authentication implementation.
 - **Synthetic data only:** do not upload real invoices, customer records, tax identifiers, contact details, or other confidential business documents.
 - **Provisional VAT rules:** R1–R4 thresholds, matching weights, and examples are engineering fixtures. They require review against authoritative FTA material, effective dates, exceptions, and approved product/legal policy.
-- **AI remains advisory:** the Investigator is disabled by default, its external evidence lookups are not available, and all generated text must remain grounded in server-owned facts.
+- **AI remains advisory:** the Investigator is disabled by default. Its `vat_calculator` reads only the persisted deterministic R2 recomputation; supplier, similar-invoice and legal-source lookups remain unavailable. All generated text must remain grounded in server-owned facts.
 - **No automatic communications:** reports are prepared for the client's finance contact. Saqr does not send messages, and supplier notes are not currently generated.
-- **Operational limits:** invoice work uses in-process FastAPI background tasks. A durable external queue/worker, retention policy, production storage controls, and deployment sign-off remain release work.
+- **Operational limits:** invoice work uses a bounded, process-local lifespan dispatcher; FastAPI BackgroundTasks only provide a post-commit wake-up signal. Operate one API worker. A durable external queue/worker, retention policy, production storage controls, authentication/tenant isolation and deployment sign-off remain release work.
 
 Do not disable the production authorization guard to make a deployment appear functional.
 
