@@ -1,3 +1,7 @@
+<p align="center">
+  <a href="https://saqr-web.vercel.app/"><strong>🚀 Open Saqr Live Demo</strong></a>
+</p>
+
 # Saqr
 
 <p align="center">
