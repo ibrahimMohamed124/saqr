@@ -221,6 +221,7 @@ Foundation merged in #26–28; tests #31 and lockfile repair #33. Checked means 
 - [ ] 9.11 Forger vs Saqr Experience (P2)
 - [ ] 9.12 PWA Manifest & App Icon (P1)
 - [ ] 9.13 PWA Standalone Experience Testing (P1)
+- [ ] 9.14 Package synthetic demo manifest in Railway image (P0; deployed demo seed fails when Docker build context omits `api/data/demo/manifest-v1.json`)
 
 ## Upstream integration checkpoint (Dec 4)
 
