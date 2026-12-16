@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import subprocess
+import unicodedata
 from dataclasses import dataclass, field, replace
 from io import BytesIO
+from time import monotonic
 from typing import Literal, Protocol
 
 from PIL import Image, ImageOps
@@ -21,6 +24,12 @@ _HEADER = (
 
 _MAX_OCR_EDGE = 3600
 _MAX_OCR_UPSCALE = 3.0
+_DATE_FRAGMENT = re.compile(r"^([0-9]{1,2})[/.-]([0-9]{1,2})$")
+_DATE_COMPLETE = re.compile(r"^([0-9]{1,2})[/.-]([0-9]{1,2})[/.-]([0-9]{4})$")
+_ISO_COMPLETE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+_YEAR = re.compile(r"^[0-9]{4}$")
+_DATE_LABELS = frozenset({"date", "invoice date", "تاريخ", "تاريخ الفاتورة"})
+_OCR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 
 
 def _prepare_ocr_image(page: VisionPage) -> tuple[VisionPage, float, float]:
@@ -106,6 +115,157 @@ class OCRPage:
     receipt: ReceiptBlock | None = field(default=None, repr=False)
 
 
+def _normalized_word(text: str) -> str:
+    value = unicodedata.normalize("NFKC", text).translate(_OCR_DIGITS)
+    return " ".join(value.casefold().split()).strip(" :#")
+
+
+def _date_evidence_words(page: OCRPage) -> list[tuple[OCRWord, OCRWord]]:
+    """Pair one printed date label with its nearby numeric date by physical geometry."""
+    words = sorted(page.words, key=lambda word: (word.top, word.left))
+    labels = [word for word in words if _normalized_word(word.text) in _DATE_LABELS]
+    pairs: list[tuple[OCRWord, OCRWord]] = []
+    for label in labels:
+        candidates: list[tuple[OCRWord, OCRWord | None]] = []
+        for word in words:
+            if word.left <= label.left or word is label:
+                continue
+            vertical_overlap = min(label.top + label.height, word.top + word.height) - max(
+                label.top, word.top,
+            )
+            if vertical_overlap <= 0:
+                continue
+            gap = word.left - (label.left + label.width)
+            max_gap = min(page.width_px * 0.45, max(label.height, word.height) * 12)
+            if gap < 0 or gap > max_gap:
+                continue
+            token = _normalized_word(word.text)
+            if _DATE_COMPLETE.fullmatch(token) or _ISO_COMPLETE.fullmatch(token):
+                candidates.append((word, None))
+            elif _DATE_FRAGMENT.fullmatch(token):
+                years = [
+                    other for other in words
+                    if other is not word and other.left > word.left
+                    and _YEAR.fullmatch(_normalized_word(other.text))
+                    and min(word.top + word.height, other.top + other.height)
+                    > max(word.top, other.top)
+                    and other.left - (word.left + word.width)
+                    <= max(word.height, other.height) * 8
+                ]
+                for year in years:
+                    candidates.append((word, year))
+        for date_word, year_word in candidates:
+            if year_word is None:
+                value_text = _normalized_word(date_word.text)
+                right = date_word.left + date_word.width
+                top = date_word.top
+                bottom = date_word.top + date_word.height
+                confidence = min(label.confidence, date_word.confidence)
+            else:
+                value_text = (
+                    f"{_normalized_word(date_word.text)} "
+                    f"{_normalized_word(year_word.text)}"
+                )
+                right = year_word.left + year_word.width
+                top = min(date_word.top, year_word.top)
+                bottom = max(date_word.top + date_word.height, year_word.top + year_word.height)
+                confidence = min(label.confidence, date_word.confidence, year_word.confidence)
+            value = OCRWord(
+                value_text, 1, 1, 1, 2, date_word.left, top,
+                right - date_word.left, bottom - top, confidence,
+            )
+            pairs.append((label, value))
+    return pairs
+
+
+def _sparse_date_is_truncated(sparse_text: str, primary_text: str) -> bool:
+    """Accept a fuller same-pixel primary reading when sparse OCR drops a month digit."""
+    sparse_parts = _normalized_word(sparse_text).split()
+    if len(sparse_parts) != 2:
+        return False
+    sparse_date = _DATE_FRAGMENT.fullmatch(sparse_parts[0])
+    primary_date = _DATE_COMPLETE.fullmatch(_normalized_word(primary_text))
+    if not sparse_date or not primary_date or not _YEAR.fullmatch(sparse_parts[1]):
+        return False
+    sparse_day, sparse_month = sparse_date.groups()
+    primary_day, primary_month, primary_year = primary_date.groups()
+    return (
+        sparse_day == primary_day
+        and sparse_parts[1] == primary_year
+        and primary_month.startswith(sparse_month)
+        and len(sparse_month) < len(primary_month)
+    )
+
+
+def _matching_primary_date(
+    primary: OCRPage, label: OCRWord, sparse_value: OCRWord,
+) -> OCRWord | None:
+    matches: list[OCRWord] = []
+    label_bottom = label.top + label.height
+    label_right = label.left + label.width
+    for word in primary.words:
+        if not _DATE_COMPLETE.fullmatch(_normalized_word(word.text)):
+            continue
+        word_bottom = word.top + word.height
+        if min(label_bottom, word_bottom) <= max(label.top, word.top):
+            continue
+        gap = word.left - label_right
+        max_gap = min(primary.width_px * 0.45, max(label.height, word.height) * 12)
+        if gap < 0 or gap > max_gap:
+            continue
+        sparse_right = sparse_value.left + sparse_value.width
+        word_right = word.left + word.width
+        if (
+            min(sparse_right, word_right) <= max(sparse_value.left, word.left)
+            or min(sparse_value.top + sparse_value.height, word_bottom)
+            <= max(sparse_value.top, word.top)
+        ):
+            continue
+        if _sparse_date_is_truncated(sparse_value.text, word.text):
+            matches.append(word)
+    return matches[0] if len(matches) == 1 else None
+
+
+def _same_date_label_position(primary: OCRWord, sparse: OCRWord) -> bool:
+    if _normalized_word(primary.text) not in _DATE_LABELS:
+        return False
+    if _normalized_word(primary.text) != _normalized_word(sparse.text):
+        return False
+    horizontal_overlap = min(
+        primary.left + primary.width, sparse.left + sparse.width,
+    ) - max(primary.left, sparse.left)
+    vertical_overlap = min(
+        primary.top + primary.height, sparse.top + sparse.height,
+    ) - max(primary.top, sparse.top)
+    return (
+        horizontal_overlap >= 0.5 * min(primary.width, sparse.width)
+        and vertical_overlap >= 0.5 * min(primary.height, sparse.height)
+    )
+
+
+def _append_date_evidence(primary: OCRPage, sparse: OCRPage) -> OCRPage:
+    pairs = _date_evidence_words(sparse)
+    if not pairs:
+        return primary
+    base_block = max((word.block for word in primary.words), default=0)
+    added: list[OCRWord] = []
+    for index, (label, value) in enumerate(pairs, start=1):
+        block = base_block + index
+        added.append(replace(label, block=block, paragraph=1, line=1, number=1))
+        primary_date = _matching_primary_date(primary, label, value)
+        selected_value = primary_date or value
+        added.append(replace(selected_value, block=block, paragraph=1, line=1, number=2))
+    sparse_labels = [label for label, _ in pairs]
+    primary_without_recovered_date_labels = tuple(
+        word for word in primary.words
+        if not any(_same_date_label_position(word, label) for label in sparse_labels)
+    )
+    return OCRPage(
+        primary.index, primary.width_px, primary.height_px,
+        (*primary_without_recovered_date_labels, *added), primary.receipt,
+    )
+
+
 class OCRReader(Protocol):
     async def read(self, page: VisionPage, *, timeout_seconds: float) -> OCRPage:
         ...
@@ -177,7 +337,18 @@ class TesseractOCR:
         self._languages = languages
 
     async def read(self, page: VisionPage, *, timeout_seconds: float) -> OCRPage:
-        return await self._run(page, timeout_seconds, self._languages, "3")
+        deadline = monotonic() + timeout_seconds
+        primary = await self._run(page, timeout_seconds, self._languages, "3")
+        if _date_evidence_words(primary):
+            return primary
+        remaining = deadline - monotonic()
+        if remaining <= 0.01:
+            return primary
+        try:
+            sparse = await self._run(page, remaining, self._languages, "11")
+        except OCRError:
+            return primary
+        return _append_date_evidence(primary, sparse)
 
     async def read_receipt_block(self, page: VisionPage, *, timeout_seconds: float) -> OCRPage:
         return await self._run(page, timeout_seconds, "eng", "6")

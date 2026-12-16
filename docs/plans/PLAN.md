@@ -35,6 +35,7 @@ Rows marked Pending in the historical phase tables below are not automatically c
 | 4.04–4.06 Upload | Roxy | P0 | Merged | [Task plan](tasks/4.04-4.06-upload-pipeline.md) | [#49](https://github.com/Roxyh-code/saqr/pull/49) |
 | A.01 LLM adapter and extraction schema | Roxy | P0 | Merged | [Task plan](tasks/A.01-extraction-foundation.md) | [#50](https://github.com/Roxyh-code/saqr/pull/50) |
 | A.02 Vision extraction, OCR and field alignment | Roxy | P0 | Merged | [Task plan](tasks/A.02-vision-ocr-alignment.md) | [#51](https://github.com/Roxyh-code/saqr/pull/51) |
+| A.02 follow-up: UAE receipt date OCR recovery | Shared | P0 | In Review | [Task plan](tasks/invoice-date-read-reliability.md) | [#51](https://github.com/ibrahimMohamed124/saqr/pull/51) |
 | A.03 Extraction reliability and retry | Roxy | P0 | Merged | [Task plan](tasks/A.03-extraction-reliability.md) | [#52](https://github.com/Roxyh-code/saqr/pull/52) |
 | A.04 (runtime), B.01–B.02 Investigator tools/context/state | Roxy | P0 | Merged | [Task plan](tasks/A.04-investigator-runtime.md) | [#53](https://github.com/Roxyh-code/saqr/pull/53) |
 | A.04 (guard), B.03–B.04 Semantic guard and shared budget | Roxy | P0 | Merged | [Task plan](tasks/B.03-B.04-trust-and-budget.md) | [#54](https://github.com/Roxyh-code/saqr/pull/54) |

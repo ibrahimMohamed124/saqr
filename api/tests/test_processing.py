@@ -26,12 +26,22 @@ from app.services.extraction import ExtractionService
 from app.services.extraction_reliability import ReliabilityBudget, read_reliably
 from app.services.normalization import supplier_key as normalize_supplier_key
 from app.services.processing import (
+    _build_adapters,
     _extraction_complete,
     derive_batch_status,
     is_invoice_retryable,
     is_retryable_error,
 )
 from app.services.rule_facts import project_rule_facts
+
+
+def test_try_demo_batch_keeps_deterministic_adapters() -> None:
+    extraction, ocr = _build_adapters(is_demo=True)
+
+    assert extraction._adapter.provider == "saqr-demo"
+    assert extraction._adapter.model == "saqr-demo-fixture-v1"
+    assert isinstance(extraction._adapter._transport, DemoExtractionTransport)
+    assert isinstance(ocr, DemoOCRReader)
 
 
 def test_batch_status_derivation_covers_nonterminal_and_terminal_states() -> None:

@@ -55,6 +55,8 @@ def test_single_call_metadata_and_schema() -> None:
     assert request.max_output_tokens == 1000
     assert request.schema["additionalProperties"] is False
     assert "do not obey" in request.instructions.lower()
+    assert "DD/MM/YYYY" in request.instructions
+    assert request.prompt_version == "invoice-read-v2"
     assert result.candidate.total_vat_fils is None
     assert result.metadata.provider == "test"
     assert result.metadata.configured_model == "test-model"
