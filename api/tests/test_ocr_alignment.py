@@ -1,11 +1,12 @@
 import asyncio
+from datetime import date
 from io import BytesIO
 
 import pytest
 from PIL import Image
 
 from app.integrations.llm_provider import VisionPage
-from app.integrations.ocr_tesseract import OCRPage, TesseractOCR, parse_tsv
+from app.integrations.ocr_tesseract import OCRPage, OCRWord, TesseractOCR, parse_tsv
 from app.schemas.extraction import InvoiceExtraction
 from app.services.canonical_pages import PageLimits, validate_pages
 from app.services.field_alignment import align_fields, observe_fields
@@ -177,6 +178,93 @@ def test_low_confidence_and_ambiguous_fields_keep_no_geometry() -> None:
     assert ambiguous_result.box is None
 
 
+def test_uae_receipt_date_with_timestamp_is_corroborated_from_sparse_ocr() -> None:
+    invoice = candidate().model_copy(update={"invoice_date": date(2026, 12, 8)})
+    page = parse_tsv(image_page(), tsv([["Date", "08/12", "2026", "01:13:13"]]))
+
+    observed = {
+        item.field_key: item for item in observe_fields(
+            invoice, (page,), min_confidence=80,
+        )
+    }["invoice_date"]
+
+    assert observed.status == "corroborated"
+    assert observed.box is not None
+
+
+def test_numeric_date_without_explicit_uae_context_is_not_interpreted_day_first() -> None:
+    invoice = candidate().model_copy(update={
+        "invoice_date": date(2026, 12, 8),
+        "currency": None,
+        "supplier": candidate().supplier.model_copy(update={"trn": None}),
+    })
+    page = parse_tsv(image_page(), tsv([["Date", "08/12/2026", "01:13:13"]]))
+
+    observed = {
+        item.field_key: item for item in observe_fields(
+            invoice, (page,), min_confidence=80,
+        )
+    }["invoice_date"]
+
+    assert observed.status == "conflict"
+    assert observed.box is None
+
+
+def test_sparse_date_pass_is_used_only_when_primary_ocr_misses_date(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    primary = OCRPage(0, 1000, 800, tuple())
+    sparse = OCRPage(0, 1000, 800, (
+        OCRWord("Date", 1, 1, 1, 1, 100, 200, 42, 20, 96),
+        OCRWord("08/12", 2, 1, 1, 1, 300, 202, 50, 18, 97),
+        OCRWord("2026", 2, 1, 1, 2, 360, 202, 44, 18, 97),
+        OCRWord("01:13:13", 2, 1, 1, 3, 414, 202, 66, 18, 95),
+    ))
+    calls: list[str] = []
+
+    async def fake_run(
+        self: TesseractOCR, page: VisionPage, timeout_seconds: float,
+        languages: str, segmentation: str,
+    ) -> OCRPage:
+        del self, page, timeout_seconds, languages
+        calls.append(segmentation)
+        return primary if segmentation == "3" else sparse
+
+    monkeypatch.setattr(TesseractOCR, "_run", fake_run)
+    result = asyncio.run(TesseractOCR("eng").read(image_page(), timeout_seconds=2))
+
+    assert calls == ["3", "11"]
+    invoice = candidate().model_copy(update={"invoice_date": date(2026, 12, 8)})
+    observed = {
+        item.field_key: item for item in observe_fields(
+            invoice, (result,), min_confidence=80,
+        )
+    }["invoice_date"]
+    assert observed.status == "corroborated"
+    assert observed.box is not None
+
+
+def test_sparse_date_pass_does_not_replace_primary_ocr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    primary = parse_tsv(image_page(), tsv([["Date", "2026-12-08"]]))
+    calls: list[str] = []
+
+    async def fake_run(
+        self: TesseractOCR, page: VisionPage, timeout_seconds: float,
+        languages: str, segmentation: str,
+    ) -> OCRPage:
+        del self, page, timeout_seconds, languages
+        calls.append(segmentation)
+        return primary
+
+    monkeypatch.setattr(TesseractOCR, "_run", fake_run)
+    result = asyncio.run(TesseractOCR("eng").read(image_page(), timeout_seconds=2))
+
+    assert calls == ["3"]
+    assert result == primary
+
+
 def test_tesseract_ocr_enhances_small_images_and_restores_canonical_coordinates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -188,7 +276,7 @@ def test_tesseract_ocr_enhances_small_images_and_restores_canonical_coordinates(
             assert enhanced.mode == "L"
             assert enhanced.size == (3000, 2400)
         tsv = HEADER + "\t".join((
-            "5", "1", "1", "1", "1", "1", "60", "120", "30", "24", "96", "Bill",
+            "5", "1", "1", "1", "1", "1", "60", "120", "30", "24", "96", "Date",
         )) + "\n"
         return 0, tsv.encode("utf-8"), b""
 

@@ -17,6 +17,11 @@ _DIGITS = str.maketrans(
     "01234567890123456789,.-",
 )
 _MONEY = re.compile(r"(-?)([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.([0-9]{1,2}))?")
+_ISO_DATE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?$")
+_UAE_DATE = re.compile(
+    r"^(\d{1,2})\s*/\s*(\d{1,2})(?:\s*/\s*|\s+)(\d{4})"
+    r"(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$"
+)
 Kind = Literal["text", "money", "date"]
 
 
@@ -66,6 +71,7 @@ class _Target:
     value: str | int | date | None
     labels: tuple[str, ...]
     kind: Kind = "text"
+    uae_day_first: bool = False
 
 
 _SUBTOTAL_ALIASES = (
@@ -103,15 +109,22 @@ def _targets(candidate: InvoiceExtraction) -> list[_Target]:
     result: list[_Target] = []
 
     def add(
-        key: str, value: str | int | date | None, labels: tuple[str, ...], kind: Kind = "text",
+        key: str, value: str | int | date | None, labels: tuple[str, ...],
+        kind: Kind = "text", *, uae_day_first: bool = False,
     ) -> None:
-        result.append(_Target(key, value, labels, kind))
+        result.append(_Target(key, value, labels, kind, uae_day_first))
 
     add("invoice_number", candidate.invoice_number,
         ("invoice no", "invoice number", "bill #", "bill no", "bill no.",
          "bill number", "رقم الفاتورة"))
+    supplier_trn = _normalize(candidate.supplier.trn or "").replace(" ", "").replace("-", "")
+    uae_day_first = (
+        candidate.currency == "AED" and len(supplier_trn) == 15
+        and supplier_trn.isascii() and supplier_trn.isdigit()
+    )
     add("invoice_date", candidate.invoice_date,
-        ("invoice date", "تاريخ الفاتورة"), "date")
+        ("invoice date", "date", "تاريخ الفاتورة", "تاريخ"), "date",
+        uae_day_first=uae_day_first)
     add("supplier.name", candidate.supplier.name,
         ("supplier", "seller", "supplier name", "اسم المورد"))
     add("buyer.name", candidate.buyer.name,
@@ -140,7 +153,25 @@ def _matches(value: str, target: _Target) -> bool:
     if target.kind == "money":
         return _money(value) == target.value
     if target.kind == "date":
-        return isinstance(target.value, date) and _normalize(value) == target.value.isoformat()
+        if not isinstance(target.value, date):
+            return False
+        text = _normalize(value)
+        iso = _ISO_DATE.fullmatch(text)
+        if iso:
+            try:
+                return date.fromisoformat(iso.group(1)) == target.value
+            except ValueError:
+                return False
+        if not target.uae_day_first:
+            return False
+        day_first = _UAE_DATE.fullmatch(text)
+        if not day_first:
+            return False
+        day, month, year = (int(part) for part in day_first.groups())
+        try:
+            return date(year, month, day) == target.value
+        except ValueError:
+            return False
     return isinstance(target.value, str) and (
         _normalize(value).casefold() == _normalize(target.value).casefold()
     )
